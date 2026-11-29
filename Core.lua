@@ -348,7 +348,7 @@ function ns.GetTotals(scope, mode)
   end
   -- Session only: lifetime has no clock, so an elapsed or a rate there would be a
   -- fabrication -- lifetime totals carry bare casts + catches and the footer renders
-  -- them that way (DESIGN "What it does" S2).
+  -- them that way (DESIGN.md, "Catch tracking and the stats window").
   local elapsed, rate
   if mode == "session" then
     elapsed = ns.SessionElapsed()

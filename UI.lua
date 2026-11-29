@@ -27,8 +27,8 @@ local WIN_W = 340
 local PAD = 12
 local INNER = WIN_W - 2 * PAD
 
--- Rare-catch alert sound. One named constant so the in-game sound pick (see the
--- CONTRIBUTING checklist) stays a one-line swap; played on the SFX channel, once
+-- Rare-catch alert sound. One named constant so the sound pick stays a one-line swap
+-- (audition it in-game with /ft alerttest); played on the SFX channel, once
 -- per loot window. Ear-test alternates: UI_RAID_LOOT_TOAST_LESSER_ITEM_WON,
 -- UI_LEGENDARY_LOOT_TOAST.
 local ALERT_SOUND = SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST

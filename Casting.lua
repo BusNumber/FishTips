@@ -100,7 +100,11 @@ local function onGlobalMouseDown(button)
   if IsMouseButtonDown("LeftButton") then return end                       -- not a both-button move
   if GetNumLootItems and GetNumLootItems() ~= 0 then return end            -- don't fire over loot
   local now = GetTime()
-  if now - lastCast < 0.5 then return end                                  -- debounce after a cast
+  -- Debounce re-arming after a cast. Extra clicks are otherwise not guarded: one in the same fast
+  -- burst can still recast until the channel start arrives from the server (that is where the
+  -- one-shot binding is released), and a second double-click half a second or more later recasts
+  -- on purpose -- it is the deliberate recast gesture.
+  if now - lastCast < 0.5 then return end
   local diff = now - prevDown
   if diff >= DOUBLE_MIN and diff <= delay() then
     SetOverrideBindingSpell(dblOwner, true, "BUTTON2", fishingName())      -- 2nd release casts
