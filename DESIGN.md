@@ -65,6 +65,8 @@ These hold across every feature. A change that breaks one needs a reason written
   sanitized on load. Adding a setting never bumps the DB version.
 - **Prices are never stored.** They are read live from Auctionator, so there is nothing
   to persist, version or migrate.
+- **Scores are never stored either.** Anglin' Scores and catch ranks are read live from
+  the game, which already keeps them for the whole Warband.
 - **Only display text is localized.** Nothing written to SavedVariables depends on the
   text language.
 - **Decisions are judged lazily.** A session boundary is evaluated at the next cast, not
@@ -297,6 +299,65 @@ In the options, the threshold dropdown is nested under **Alert on rare catches**
 gold slider under **Alert on high-value catches**. Both are real dependencies. The
 high-value checkbox itself stays top-level, like the price overlay's.
 
+### Anglin' Score and catch ranks
+
+The game gives each of Midnight's fish a catch rank and an Anglin' Score, shared by the
+Warband, and shows them only inside the Fishing Journal. It announces nothing when a
+catch improves one. `anglinScore` (default on) brings both into the window, so the
+journal doesn't have to be opened after every catch:
+
+- **On the row**, in both views: the rank, as the game's own word in the game's own rank
+  color, and the score. They sit on the bar line, so the name line keeps all its room
+  for names and prices. A fish at the maximum shows its rank alone.
+- **In the row's tooltip:** the score out of the maximum, the rank, and how much the
+  score rose this session.
+- **Above the footer:** the Warband's total with a bar toward 2,500, the Briny Best
+  achievement, and toward the maximum once that is reached.
+
+Decisions:
+
+- **Shown only on evidence.** The rank column appears when a fish in the list on screen
+  has a score, and the total whenever the Warband's total is above zero. A player who
+  has never caught a scoring fish sees the window exactly as it is without the feature.
+  Nothing in the client says whether the score "applies" to a player, so the score
+  itself is the test. A score of zero counts as none.
+- **The total does not depend on the list.** It is the Warband's number, so it is there
+  from the first paint of an empty session, and in zones with no scoring fish. Tied to
+  the list, it would appear mid-session, with the first scoring catch.
+- **When a list has a scored fish, every row's bar gets shorter**, by a fixed width, so
+  the bars stay comparable with each other and don't change length as a fish ranks up
+  or the list scrolls.
+- **The rank comes from the game, never from the score.** A rank is its own value, and
+  the thresholds between ranks are not in the client's data. For the same reason there
+  is no "points to the next rank".
+- **The score of a single catch is not available**, only the fish's standing score. So
+  the addon shows what a catch changed, by re-reading the fish it just recorded.
+- **A gain is quiet, a rank-up is announced.** The same split as New! against the
+  rare-catch alert. Gains are bursty, so a fish whose score rose this session gets a
+  small up arrow on its row (Session view) and nothing else. A rank-up can happen at
+  most four times per fish, ever, so it prints one chat line with the new rank and
+  score. A first catch starts at the lowest rank, which is not news; one that lands
+  above it is.
+- **The rank-up sound is opt-in** (`rankSound`, default off). It is the rare-catch
+  fanfare, and a rank-up matters to fewer players than a rare catch does: played for
+  everyone, it would send players looking for a rare that isn't there and teach them to
+  ignore the sound. The chat line is quiet enough to be on for everyone.
+- **Only a catch can be an event.** A rise counts for a fish caught since it was last
+  read, and only against a value that was already known. The first read after login,
+  and a text that arrives late, are never a gain and never alert.
+- **The text says "score", not "record".** The game doesn't state whether a score moves
+  with every catch or only with a better one.
+- **It is always the Warband's.** The character selector has no effect on it.
+- **A rank-up goes through the catch-alert notifier**, after the loot window, with its
+  payload marked silent unless the sound is on. With the sound on, a rare fish that also
+  ranks up therefore sounds twice, a moment apart.
+- **Off means off.** With the setting off nothing is requested from the client, no event
+  is listened to, and nothing is added to the session. **Play a sound on catch
+  rank-ups** is nested under **Show Anglin' Score**: a rank-up is only known while
+  scores are read.
+- If the journal's text for a fish just caught can't be made sense of, one chat line per
+  login asks for a report. An empty score is not that case.
+
 ## Architecture
 
 The Lua files share one private table through the `local addonName, ns = ...` vararg and
@@ -307,6 +368,7 @@ load in this order:
 | `Locale.lua` | The string-table mechanism: `ns.L`, the locale registry, the choice of language, and the helpers `ns.Plural` and `ns.FormatNumber`. |
 | `Locales/enUS.lua` | The base locale. It defines every string key, in English. Translations load right after it. |
 | `Core.lua` | The data layer: saved data, fishing detection, the loot reader and auto-loot, zone resolution, the catch store, session rules, the Warband rollup and the pricing seams. |
+| `Score.lua` | The data layer's Anglin' Score reader: the table of scoring fish, the Fishing Journal text parser, the watch on fish just caught, and the score seams. |
 | `Casting.lua` | The cast triggers. |
 | `UI.lua` | Presentation: the stats window, the compact strip, the addon-compartment handlers, the minimap button and a small theme engine. |
 | `Settings.lua` | Setting defaults and sanitizing, the options panel, the slash commands. |
@@ -334,14 +396,16 @@ function in `Core.lua`.
 | `ns.GetSessionItems(scope)` | The whole session's catch list, merged across locations. Rows carry `isNew`. |
 | `ns.GetSessionScope()`, `ns.IsSessionIdle()` | Which scope owns the live session, and whether it is paused right now. |
 | `ns.PricingActive()`, `ns.GetItemPrice(id)`, `ns.GetSessionValue()`, `ns.GetSessionValueRate()` | The price overlay's data, in copper, or nil when unavailable. |
+| `ns.HasFishScore(id)`, `ns.GetFishScore(id, withGain)`, `ns.GetScoreTotal()`, `ns.ScoreTooltipLines(id)` | A fish's Anglin' Score, catch rank and session gain, the Warband total with its goal, and a row's tooltip lines. Nothing for a fish without a score, or with the setting off. |
 
 The write path feeds the same store: `ns.RecordCast()` (which also judges the session
 boundary), `ns.RecordCatch(...)` and `ns.ResetSession()`.
 
-Core tells the UI that something happened through four notifiers. `RegisterRefresh`
-repaints what is already shown. `RegisterFishingStart` may show a surface and
-`RegisterSessionPause` may hide one, which a repaint can't do. `RegisterCatchAlert`
-delivers the alert payload for one loot window.
+The data layer tells the UI that something happened through four notifiers.
+`RegisterRefresh` repaints what is already shown. `RegisterFishingStart` may show a
+surface and `RegisterSessionPause` may hide one, which a repaint can't do.
+`RegisterCatchAlert` delivers the alert payload for one loot window, or for a rank-up
+noticed after it.
 
 Contracts worth knowing:
 
@@ -352,6 +416,9 @@ Contracts worth knowing:
 - `PricingActive` is the single gate the UI checks for the overlay. `GetItemPrice`
   depends only on Auctionator being present, which is what lets a value alert price a
   catch while the overlay is hidden.
+- Catch rows carry no score fields. The window asks the score seams per row, as it does
+  for prices, and the wording of everything it then shows (the row label, the tooltip
+  lines, the rank-up chat line) is composed in `Score.lua`, where the suite can check it.
 
 ### Rendering
 
@@ -423,8 +490,9 @@ that a translation is one more file plus one TOC line, with no code changes;
   number style follows the text language.
 - **Deliberately not in the table:** the *Fish & Tips* name (one name in every language,
   so screenshots and bug reports stay recognizable), the `/ft` command with its
-  sub-command words and usage lines, dev-only output, item and zone names (the game's
-  own text), texture paths, and the punctuation that glues segments together. The reset
+  sub-command words and usage lines, dev-only output, item and zone names and catch-rank
+  words (the game's own text), texture paths, and the punctuation that glues segments
+  together. The reset
   prompt's buttons are Blizzard's own `YES` and `NO`.
 - **A missing key reads back as its own name**, so a typo shows as visible ALL_CAPS text
   instead of throwing inside a render. The suite is what keeps typos out: every key the
@@ -461,7 +529,7 @@ FishTipsDB = {
       },
       session = { ... },              -- disposable live-session snapshot (see below):
                                       -- casts/zones like lifetime, plus activeTime,
-                                      -- lastCastEpoch, lastCastZone
+                                      -- lastCastEpoch, lastCastZone, scoreGain
     },
   },
 }
@@ -478,7 +546,8 @@ FishTipsDB = {
 - **`session`** is the same table the live session uses in memory, linked into the DB by
   reference, so it serializes at logout or reload with no save step. It has `casts` and
   `zones` like `lifetime`, plus `activeTime` (counted seconds), `lastCastEpoch` (the
-  only timestamp that crosses a reload) and `lastCastZone`. It is disposable: restore
+  only timestamp that crosses a reload), `lastCastZone`, and `scoreGain` (how many
+  Anglin' Score points each fish gained this session, by item ID). It is disposable: restore
   sanitizes the shape and discards anything malformed, and a future shape change may
   simply drop old snapshots. Only the current character's snapshot is loaded, so the
   Warband session view sees exactly one live session.
@@ -652,7 +721,56 @@ test suite never loads. The test stubs model a client without the legacy globals
 `C_Secrets` (new in 12.0) restricts combat-sensitive unit data on tainted code paths.
 12.1.0 extended it to aura data and unit identity, and 12.1.7 obfuscates creature and
 object GUIDs. None of this touches loot, containers, CVars, zones or the cast, so the
-addon is unaffected. It stores no GUIDs.
+addon is unaffected. It stores no GUIDs. The Fishing Journal's texts are read through a
+guard all the same: a value the client marks secret is treated as not loaded.
+
+### Fishing Journal and the Anglin' Score
+
+There is no API for the Fishing Journal, for a fish's Anglin' Score or for its catch
+rank, and the journal is not part of Blizzard's Lua UI. The client stores both values as
+Warband-wide "player data elements" and has no function that reads one.
+
+- **What can be read.** Each scoring fish has a journal entry that is a hidden spell.
+  `C_Spell.GetSpellDescription(spellID)` returns the entry's text, and the two values
+  are written into its first two lines, each after a colored label:
+
+  ```
+  |cff69ccf0Anglin' Score:|r 81.2 points.
+  |cff69ccf0Catch Rank:|r |cff0070ddPike|r
+  ```
+
+- **Read by position and color, never by words.** The layout is the same in all eleven
+  client languages. The score is the number on the first line. The rank word is always
+  wrapped in one of five colors, the item-quality colors for Common through Legendary,
+  lowest rank first, so the color gives the rank and the word is only displayed. There
+  is no per-language table to maintain.
+- **Numbers come in the client's style:** a period or a comma for the decimals, and a
+  period, comma, space or apostrophe between thousands. A separator followed by exactly
+  three digits groups thousands; otherwise the last one is the decimal point.
+- **No score yet:** an empty score, or a zero, reads as none, and a rank line that isn't
+  exactly one word in a rank color reads as no rank. The six Cursed Oddities have neither
+  line and are not scoring fish.
+- **The total** is in the same form in the entry "The Briny Best of 'Em" (spell
+  1303630). The Briny Best achievement (63510) has one criterion that counts the same
+  total in whole points; the dev command prints it as a cross-check.
+- **The text is empty until the client has loaded it**, and nothing announces that a
+  score changed. The addon asks for every entry once, lazily, at the first cast or the
+  first time a score is needed. For a fish just caught it asks again and re-reads when
+  the loot window closes, when achievement progress moves (`CRITERIA_UPDATE`, listened
+  to only while a fish is being watched), and at the next two casts. A loaded text is
+  announced by `SPELL_TEXT_UPDATE` or `SPELL_DATA_LOAD_RESULT`. No timer is involved.
+- **The list of entries can't be found at runtime.** The profession API only knows the
+  journal's entries once the player has opened the journal, and an addon can't open it.
+  `Score.lua` therefore ships a table of item ID to journal spell ID for the 28 scoring
+  fish, the addon's only content data. It is derived from the game's own data files (an
+  entry is named after its fish), and a fish missing from it simply shows no rank.
+
+What doesn't exist, and why the feature has the shape it has:
+
+- **The score of the catch just made.** Only the fish's standing score is written.
+- **Rank thresholds.** The rank is a stored value of its own, not computed from the
+  score in anything the client has.
+- **Per-character values.** Both are Warband-wide.
 
 ### Auctionator
 
@@ -718,6 +836,11 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   Subzones would stay keyed by name; they have no stable ID.
 - **A special-pool badge.** The location header can show a "Special pool" tag, but no
   pool detection sets the flag for live data.
+- **A zone's Anglin' Score.** The current zone's score against its maximum, with the
+  zone's fish listed, including the ones not caught yet. Each journal entry names where
+  its fish lives, but as display text that doesn't always match the zone the player
+  stands in (two entries name a vault instead of their zone), so this needs zones keyed
+  by map ID first; see the next item.
 - **Repaint after an auction scan.** Auctionator's `RegisterForDBUpdate` could trigger
   it. Prices rarely change mid-session, so it hasn't been needed.
 - **First translations.** The string table is ready and only English ships. One known

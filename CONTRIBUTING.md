@@ -37,12 +37,14 @@ A few dev-only commands help you work without fishing for an hour.
 | `/ft alerttest` | Plays the alert sound and prints both chat-line shapes without fishing. It previews delivery only, so it ignores the alert settings. |
 | `/ft alertall` | Makes every recorded catch alert through the real loot pipeline. In memory only: it clears at logout or `/reload`. It lowers the quality threshold but doesn't bypass the **Alert on rare catches** checkbox. |
 | `/ft locale <code>` | Shows the addon in another registered language after a `/reload`, whatever the client's language. `/ft locale default` returns to the normal order, and bare `/ft locale` lists what is registered. |
+| `/ft scoredebug` | Prints what the Fishing Journal's text says for every scoring fish and for the total, with color codes visible, next to what the addon read from it. While on, it also logs the events that make it re-read a fish. The first thing to look at when a rank or score seems wrong. |
 
 ## Code conventions
 
 - The Lua files share the addon's private table through `local addonName, ns = ...`.
-- Keep data and presentation apart. New data sources and game-state logic go in
-  `Core.lua` behind the `ns.Get*` seams; `UI.lua` reads only through those seams.
+- Keep data and presentation apart. New data sources and game-state logic go in the
+  data layer (`Core.lua`, `Score.lua`) behind its seams; `UI.lua` reads only through
+  those seams.
 - Binding code stays in `Casting.lua`, to contain taint.
 - Display text never goes inline. Every string the addon shows is a key in
   `Locales/enUS.lua`, read as `L.KEY` and never as `L[expr]` (the test suite checks keys
@@ -68,12 +70,13 @@ luajit tests/run_tests.lua      # the test suite
 
 CI runs all three on every push and pull request.
 
-The suite loads the real `Locale.lua`, `Locales/enUS.lua`, `Core.lua` and `Settings.lua`
-(it reads the list from the TOC) against small WoW API stubs in `tests/wow_stubs.lua`,
+The suite loads the real `Locale.lua`, `Locales/enUS.lua`, `Core.lua`, `Score.lua` and
+`Settings.lua` (it reads the list from the TOC) against small WoW API stubs in
+`tests/wow_stubs.lua`,
 then drives real game events through the addon's own handlers. It asserts the invariants
 DESIGN.md promises: the Warband total is the sum of the characters, each loot window is
 recorded once, the junk filter agrees across every seam, the session rules, the alert
-gates, the pricing math, and the string table.
+gates, the pricing math, how the Fishing Journal's text is read, and the string table.
 
 `UI.lua` and `Casting.lua` are not loaded. Rendering and secure bindings can't be
 stubbed in a meaningful way, so anything about them is checked in the game.
@@ -113,7 +116,24 @@ Every displayed string already comes from one table, so a translation needs no
    automatically; on any other, use `/ft locale xxXX` and `/reload`.
 
 Not translated, on purpose: the addon's name, the `/ft` command with its sub-command
-words and usage lines, and item and zone names, which are the game's own text.
+words and usage lines, and item names, zone names and catch-rank words, which are the
+game's own text.
+
+## When a patch adds fish
+
+Catch ranks rely on one small table at the top of `Score.lua`: item ID to the spell that
+is the fish's Fishing Journal entry. A fish missing from it shows no rank and breaks
+nothing, so after a content patch that adds fish, check the table against the game's
+data files (a DB2 browser such as [wago.tools](https://wago.tools/db2) shows them):
+
+1. Filter the `Spell` table's description for `Catch Rank`. Each row is one scoring
+   fish's journal entry, and its ID is the spell ID.
+2. Look that ID up in `SpellName`. The entry is named after its fish.
+3. Find the item with exactly that name in `ItemSparse`. Its ID is the item ID.
+4. Add any pair the table lacks, with the fish's name as the comment, and update the
+   count the suite expects.
+
+In the game, `/ft scoredebug` shows each fish's text and what was read from it.
 
 ## Docs to update with your change
 
@@ -159,6 +179,8 @@ touch what you changed, with script errors on, and say in the PR what you checke
       rare-or-better catch plays one sound per loot window.
 - [ ] **With and without Auctionator.** Prices and gold per hour appear only with it
       installed, in the Session view. Without it there are no errors.
+- [ ] **Anglin' Score.** A fish with a catch rank shows it with its score, the Warband
+      total sits above the footer, and with **Show Anglin' Score** off none of it shows.
 
 If you have two characters with catches, also check that the Warband total equals their
 sum.

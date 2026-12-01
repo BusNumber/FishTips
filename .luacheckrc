@@ -37,4 +37,6 @@ read_globals = {
   "CreateSettingsListSectionHeaderInitializer", "MinimalSliderWithSteppersMixin",
   "Auctionator",  -- Auctionator's public v1 API, present only if installed
   "GetLocale",  -- the client's language (Locale.lua picks which locale is shown)
+  "issecretvalue",  -- Score.lua: a journal text the client won't hand out is skipped
+  "GetAchievementCriteriaInfo",  -- dev-only cross-check of the score total (/ft scoredebug)
 }

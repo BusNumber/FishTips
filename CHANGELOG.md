@@ -5,6 +5,17 @@ All notable changes to Fish & Tips are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - UNRELEASED
+
+### Added
+
+- **Anglin' Score and catch ranks.** Every fish with a catch rank now shows its rank and
+  Anglin' Score right in the catch list, together with your Warband's total toward the
+  Briny Best, so you can see where you stand without opening the Fishing Journal. You can
+  always turn it off in the addon's settings or by typing `/ft score off`.
+- When a catch lifts a fish to a higher catch rank, a chat line tells you its new rank
+  and score. Want a sound, too? Turn it on in settings or type `/ft alerts rank on`.
+
 ## [1.7.1] - 2026-11-01
 
 Compatibility release for patch 12.1.7.

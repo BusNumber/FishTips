@@ -614,6 +614,53 @@ local function catchFish(S, itemID, qty, quality)
   S.fire("LOOT_CLOSED")
 end
 
+-- Anglin' Score helpers: a model of what the Fishing Journal says about a fish.
+local LYNXFISH, WYRMFISH = 238366, 238371  -- two scoring fish
+local TOTAL_SPELL = 1303630                -- the journal entry that states the Warband total
+local RANK_HEX = { "ffffff", "1eff00", "0070dd", "a335ee", "ff8000" }
+local RANK_WORDS = { "Guppy", "Minnow", "Pike", "Shark", "Trophy" }
+
+-- A fish's journal entry as the client hands it out: the two labelled lines, then the
+-- rest of the entry (with numbers of its own, which must never be mistaken for a score).
+-- score is text ("81.2"); a nil score or rank leaves that value empty, as for a fish
+-- that has none yet.
+local function journalText(score, rank)
+  return "|cff69ccf0Anglin' Score:|r " .. (score or "") .. " points.\r\n\r\n"
+    .. "|cff69ccf0Catch Rank:|r " .. (rank and ("|cff" .. RANK_HEX[rank] .. RANK_WORDS[rank] .. "|r") or "")
+    .. "\r\n\r\n|cff2dae5aDescription:|R\r\nSwims in 2 rivers and 30 lakes.\r\n\r\n"
+    .. "|cff2dae5aAreas you can find this fish:|R\r\n- Zone1\r\n"
+end
+
+local function totalText(score)
+  return "So, you think you're truly Briny?\r\n\r\nProve it!\r\n\r\n"
+    .. "|cff69ccf0Midnight Anglin' Score:|r " .. score .. " points.\r\n"
+end
+
+-- What the journal now says about a fish. It is read at the next load or re-read.
+local function setFish(ns, S, itemID, score, rank)
+  S.spellDescriptions[ns.ScoringFish[itemID]] = journalText(score, rank)
+end
+
+-- The client announces that the fish's entry has a new text.
+local function arrive(ns, S, itemID)
+  S.fire("SPELL_TEXT_UPDATE", ns.ScoringFish[itemID])
+end
+
+-- One fish is on the line: its loot window opens and is read (and not yet closed).
+local function hookFish(S, itemID, name)
+  S.setLoot({ { itemID = itemID, name = name or ("Fish" .. itemID), quantity = 1, quality = 1 } })
+  S.fire("LOOT_READY", false)
+end
+
+local function assertNear(got, want, msg)
+  if type(got) ~= "number" or math.abs(got - want) > 1e-6 then
+    fail((msg and msg .. ": " or "") .. "expected " .. tostring(want) .. ", got " .. tostring(got))
+  end
+end
+
+-- The score reader's own frame (Core's is the first one created).
+local function scoreFrame(S) return S.frames[2] end
+
 test("elapsed_zero_before_first_cast_and_caps_gaps", function()
   local ns, S = loadAddon({})
   assertEq(ns.SessionElapsed(), 0, "no clock before the first cast")
@@ -1441,7 +1488,12 @@ test("english_slash_output_exact", function()
   expect("alerts value on", "value alerts on.")
   expect("alerts value 250", "value alert threshold: 250g.")
   expect("alerts value", "alerts value: on | off | <10-1000>  (currently on, 250g)")
-  expect("alerts", "alerts: on | off | rare | epic | value ...  (currently off, epic; value on, 250g)")
+  expect("alerts rank", "alerts rank: on | off  (currently off)")
+  expect("alerts rank on", "rank-up sound on.")
+  expect("alerts rank", "alerts rank: on | off  (currently on)")
+  expect("alerts", "alerts: on | off | rare | epic | value ... | rank ...  (currently off, epic; value on, 250g; rank sound on)")
+  expect("score off", "Anglin' Score off.")
+  expect("score", "score: on | off  (currently off)")
   expect("junk off", "junk items off.")
   expect("junk", "junk: on | off  (currently off)")
   expect("junksort off", "junk sort off.")
@@ -1454,8 +1506,8 @@ test("english_slash_output_exact", function()
   expect("theme", "theme: classic | modern | blend")
   expect("bogus", "commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  "
     .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
-    .. "alerts value on|off|<gold>  |  junk on|off  |  junksort on|off  |  icons on|off  |  "
-    .. "auc on|off  |  demo on|off")
+    .. "alerts value on|off|<gold>  |  alerts rank on|off  |  score on|off  |  junk on|off  |  "
+    .. "junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off")
 end)
 
 test("options_panel_registers_cleanly", function()
@@ -1463,7 +1515,7 @@ test("options_panel_registers_cleanly", function()
   local panel = S.panel
   assertTrue(panel.registered, "the category was registered")
   assertEq(panel.categoryName, "Fish & Tips", "the brand names the category")
-  assertEq(#panel.controls, 18, "every option is registered")
+  assertEq(#panel.controls, 20, "every option is registered")
   for _, c in ipairs(panel.controls) do
     assertTrue(type(c.name) == "string" and c.name ~= "", c.key .. " has a label")
     assertTrue(type(c.tooltip) == "string" and c.tooltip ~= "", c.key .. " has a tooltip")
@@ -1488,7 +1540,7 @@ test("options_panel_registers_cleanly", function()
   local nesting = {
     castDelay = "castMode", alertQuality = "catchAlerts", alertValueGold = "valueAlerts",
     sessionIdleMinutes = "sessionEnd", sessionGraceMinutes = "sessionPause",
-    autoHide = "sessionPause", sortJunkLast = "includeJunk",
+    autoHide = "sessionPause", sortJunkLast = "includeJunk", rankSound = "anglinScore",
   }
   for _, c in ipairs(panel.controls) do
     assertEq(c.parent and c.parent.key or nil, nesting[c.key], c.key .. " nesting")
@@ -1760,7 +1812,7 @@ local function assertNoEnglish(text, where, ...)
 end
 
 test("locale_translation_reaches_every_displayed_string", function()
-  -- Everything the two harness-loaded files can display, under the stand-in. The other
+  -- Everything the harness-loaded files can display, under the stand-in. The other
   -- files see the table through a proxy that records which keys they ever read.
   local P, used = {}, {}
   local function hook(ns)
@@ -1796,7 +1848,7 @@ test("locale_translation_reaches_every_displayed_string", function()
       assertNoEnglish(c.sliderOptions.formatter(c.sliderOptions.min), c.key .. " slider value")
     end
   end
-  assertTrue(#S.panel.headers >= 7, "section headers plus the two footer lines")
+  assertTrue(#S.panel.headers >= 8, "section headers plus the two footer lines")
   for _, h in ipairs(S.panel.headers) do
     assertNoEnglish(h, "panel header", "test")  -- the stubbed version / donate value
   end
@@ -1812,6 +1864,8 @@ test("locale_translation_reaches_every_displayed_string", function()
   reply("alerts epic", "epic")
   reply("alerts value on", "on")
   reply("alerts value 250")
+  reply("alerts rank off", "off")
+  reply("score off", "off")
   reply("junk off", "off")
   reply("junksort off", "off")
   reply("icons off", "off")
@@ -1843,11 +1897,40 @@ test("locale_translation_reaches_every_displayed_string", function()
   assertEq(S3.printed[1], PREFIX .. P.CHAT_NEWER_DATA:format(99, 1))
   assertNoEnglish(S3.printed[1], "newer-data warning")
 
+  -- ---- the Anglin' Score: a fish's row label and tooltip lines, the total, the rank-up
+  -- line and the report line. The rank word and the item link are the game's own text.
+  local ns4, S4 = world()
+  setFish(ns4, S4, LYNXFISH, "78.3", 2)
+  S4.spellDescriptions[TOTAL_SPELL] = totalText("2,143.6")
+  S4.spellDescriptions[ns4.ScoringFish[WYRMFISH]] = "a text with no labelled lines"
+  cast(S4)
+  local rankUp
+  ns4.RegisterCatchAlert(function(items) rankUp = items[1].line end)
+  hookFish(S4, LYNXFISH)
+  setFish(ns4, S4, LYNXFISH, "81.2", 3)
+  S4.fire("LOOT_CLOSED")
+  assertEq(rankUp, P.ALERT_RANK_UP:format("item:" .. LYNXFISH, "|cff0070ddPike|r", "81.2"))
+  assertNoEnglish(rankUp, "rank-up line", "item:" .. LYNXFISH, "Pike")
+  assertNoEnglish(ns4.ScoreLabel(ns4.GetFishScore(LYNXFISH)), "a fish's row label", "Pike")
+  assertNoEnglish(ns4.ScoreTotalText(ns4.GetScoreTotal()), "the score total")
+  local tipLines = ns4.ScoreTooltipLines(LYNXFISH)
+  assertEq(#tipLines, 3, "score, rank and this session's gain")
+  for _, line in ipairs(tipLines) do
+    assertNoEnglish(line.left, "a tooltip label")
+    assertNoEnglish(line.right, "a tooltip value", "Pike")
+  end
+  S4.advance(20)
+  cast(S4)
+  hookFish(S4, WYRMFISH)
+  S4.fire("LOOT_CLOSED")
+  assertEq(S4.printed[#S4.printed], PREFIX .. P.CHAT_SCORE_UNREADABLE)
+  assertNoEnglish(S4.printed[#S4.printed], "unreadable-journal line")
+
   -- ---- and together they read every key these files use: a key they never read is a
   -- string this test cannot vouch for. (UI.lua and Casting.lua can't load here; their
   -- keys are covered by locale_keys_defined_and_used only.)
   local scan = localeTools.scanKeys(root)
-  for _, file in ipairs({ "Locale.lua", "Core.lua", "Settings.lua" }) do
+  for _, file in ipairs({ "Locale.lua", "Core.lua", "Score.lua", "Settings.lua" }) do
     for _, key in ipairs(sortedKeys(scan.byFile[file])) do
       assertTrue(used[key], file .. " reads L." .. key .. ", which this test never displays: extend it")
     end
@@ -1982,6 +2065,805 @@ test("locale_translation_files_valid", function()
       assertEq(table.concat(localeTools.checkTranslation(base, overlay), " | "), "", file)
     end
   end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Exact-shape pins: literal comparisons of what the data layer hands out and stores,
+-- so an accidental extra field, a reordered step or a changed default shows up as a
+-- named difference instead of slipping past a field-by-field check.
+-- ---------------------------------------------------------------------------
+
+-- Where two values first differ, as a readable path ("value.session.casts: expected 1,
+-- got 2"), or nil when they are the same.
+local function firstDifference(got, want, path)
+  path = path or "value"
+  if type(got) ~= "table" or type(want) ~= "table" then
+    if got ~= want then
+      return path .. ": expected " .. tostring(want) .. ", got " .. tostring(got)
+    end
+    return nil
+  end
+  for k, v in pairs(want) do
+    local d = firstDifference(got[k], v, path .. "." .. tostring(k))
+    if d then return d end
+  end
+  for k in pairs(got) do
+    if want[k] == nil then
+      return path .. "." .. tostring(k) .. ": unexpected (" .. tostring(got[k]) .. ")"
+    end
+  end
+  return nil
+end
+
+local function assertSame(got, want, msg)
+  local d = firstDifference(got, want)
+  if d then fail((msg and msg .. ": " or "") .. d) end
+end
+
+-- The settings a fresh install starts with. A key whose default is nil is absent.
+local DEFAULT_SETTINGS = {
+  theme = "blend", statMode = "session", showMinimap = false, minimapAngle = 200,
+  castMode = "off", castDelay = 0.3, autoLoot = true,
+  catchAlerts = true, alertQuality = "rare", valueAlerts = false, alertValueGold = 100,
+  anglinScore = true, rankSound = false,
+  sessionEnd = "idle", sessionIdleMinutes = 30, sessionPause = true, sessionGraceMinutes = 5,
+  autoHide = true, includeJunk = true, sortJunkLast = true, listIcons = true,
+  auctionatorPrices = true, priceDetail = "gold", autoOpen = "full", demo = false,
+  uiShown = false, uiCollapsed = false,
+}
+
+-- What storedDataAfterOuting leaves for the character: the lifetime history of all
+-- three casts, and the fresh session the idle end started (one cast, one catch).
+local OUTING_CHARACTER = {
+  lifetime = { casts = 3, zones = {
+    Zone1 = { mapID = 1500, subs = { SubA = { mapID = 1500, items = {
+      [111] = { count = 2, name = "FishA", quality = 1, link = "item:111" },
+    } } } },
+    Zone2 = { mapID = 1600, subs = { SubB = { mapID = 1600, items = {
+      [222] = { count = 1, name = "Junk", quality = 0, link = "item:222" },
+      [111] = { count = 1, name = "Item111", quality = 1, link = "item:111" },
+    } } } },
+  } },
+  session = {
+    casts = 1, activeTime = 0,
+    lastCastAt = 2950, lastCastEpoch = 1720001950, lastCastZone = "Zone2",
+    zones = { Zone2 = { mapID = 1600, subs = { SubB = { mapID = 1600, items = {
+      [111] = { count = 1, name = "Item111", quality = 1, link = "item:111" },
+    } } } } },
+  },
+}
+
+-- The events Core's own frame listens to (the first frame created).
+local CORE_EVENTS = {
+  ADDON_LOADED = true, PLAYER_LOGIN = true, PLAYER_ENTERING_WORLD = true,
+  ZONE_CHANGED = true, ZONE_CHANGED_NEW_AREA = true, ZONE_CHANGED_INDOORS = true,
+  UNIT_SPELLCAST_CHANNEL_START = true, UNIT_SPELLCAST_CHANNEL_STOP = true,
+  UNIT_SPELLCAST_SUCCEEDED = true, UNIT_SPELLCAST_FAILED = true,
+  LOOT_READY = true, LOOT_OPENED = true, LOOT_CLOSED = true,
+}
+
+test("item_rows_have_exactly_these_fields", function()
+  local ns, S = loadFishing()
+  local key = ns.CharKey()
+  S.setLoot({ { itemID = 111, name = "FishA", quantity = 2, quality = 3 } })
+  S.fire("LOOT_READY", false)
+  assertSame(ns.GetSessionItems(key), {
+    { itemID = 111, count = 2, name = "FishA", quality = 3, link = "item:111", isNew = true },
+  }, "session rows")
+  assertSame(ns.GetLocationItems(key, "lifetime", "Zone1", "SubA"), {
+    { itemID = 111, count = 2, name = "FishA", quality = 3, link = "item:111" },
+  }, "lifetime rows")
+end)
+
+test("alert_payload_is_exact_and_follows_the_repaint", function()
+  local ns, S = loadFishing()
+  local log, payload = {}, nil
+  ns.RegisterRefresh(function() log[#log + 1] = "repaint" end)
+  ns.RegisterCatchAlert(function(items)
+    log[#log + 1] = "alert"
+    payload = deepCopy(items)
+  end)
+  S.setLoot({
+    { itemID = 111, name = "BlueA", quantity = 2, quality = 3 },
+    { itemID = 222, name = "BlueB", quantity = 1, quality = 3 },
+  })
+  S.fire("LOOT_READY", false)
+  assertEq(table.concat(log, ","), "repaint,alert", "the catch is on screen before it is announced")
+  -- Slots are read last to first, so the payload lists them in that order.
+  assertSame(payload, {
+    { itemID = 222, name = "BlueB", link = "item:222", quality = 3, count = 1 },
+    { itemID = 111, name = "BlueA", link = "item:111", quality = 3, count = 2 },
+  }, "alert payload")
+end)
+
+test("value_alert_payload_is_exact", function()
+  local ns, S = loadFishing({ setup = function(st) st.setPrices({ [111] = 1500000 }) end })
+  ns.GetSettings().valueAlerts = true
+  local payload
+  ns.RegisterCatchAlert(function(items) payload = deepCopy(items) end)
+  S.setLoot({ { itemID = 111, name = "WhiteFish", quantity = 2, quality = 1 } })
+  S.fire("LOOT_READY", false)
+  assertSame(payload, {
+    { itemID = 111, name = "WhiteFish", link = "item:111", quality = 1, count = 2, value = 3000000 },
+  }, "value alert payload")
+end)
+
+test("notifiers_reach_every_subscriber_in_order", function()
+  local ns = loadAddon({})
+  local log = {}
+  local function sub(tag) return function() log[#log + 1] = tag end end
+  ns.RegisterRefresh(sub("r1")); ns.RegisterRefresh(sub("r2"))
+  ns.RegisterFishingStart(sub("f1")); ns.RegisterFishingStart(sub("f2"))
+  ns.RegisterSessionPause(sub("p1")); ns.RegisterSessionPause(sub("p2"))
+  ns.RegisterCatchAlert(sub("a1")); ns.RegisterCatchAlert(sub("a2"))
+  ns.FireRefresh(); ns.FireFishingStart(); ns.FireSessionPause(); ns.FireCatchAlert({})
+  assertEq(table.concat(log, ","), "r1,r2,f1,f2,p1,p2,a1,a2")
+end)
+
+test("core_listens_to_exactly_these_events", function()
+  local _, S = loadAddon({})
+  assertSame(S.frames[1].events, CORE_EVENTS, "Core's frame")
+end)
+
+test("fishing_start_fires_for_a_fishing_channel_only", function()
+  local ns, S = loadAddon({})
+  local key = ns.CharKey()
+  local starts = 0
+  ns.RegisterFishingStart(function() starts = starts + 1 end)
+  S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 12345)   -- some other channel
+  S.fire("UNIT_SPELLCAST_CHANNEL_START", "target", nil, 131476)  -- someone else fishing
+  assertEq(starts, 0, "neither is the player fishing")
+  assertEq(ns.GetTotals(key, "session").casts, 0, "and neither counts as a cast")
+  cast(S)
+  assertEq(starts, 1, "the player's fishing channel does")
+  assertEq(ns.GetTotals(key, "session").casts, 1)
+end)
+
+test("failed_loot_gate_does_not_use_up_the_window", function()
+  local ns, S = loadAddon({})  -- no fishing channel, and IsFishingLoot() says no
+  local key = ns.CharKey()
+  S.setLoot({ { itemID = 111, quantity = 1 } })
+  S.fire("LOOT_READY", true)
+  assertEq(ns.GetTotals(key, "session").catches, 0, "not fishing loot yet")
+  S.isFishingLoot = true
+  S.fire("LOOT_OPENED", true)
+  assertEq(ns.GetTotals(key, "session").catches, 1, "the fallback event still gets its chance")
+end)
+
+test("currency_slot_is_looted_but_not_recorded", function()
+  local ns, S = loadFishing()
+  local key = ns.CharKey()
+  local alerts = 0
+  ns.RegisterCatchAlert(function() alerts = alerts + 1 end)
+  -- A link the client resolves to no item ID: a currency slot.
+  S.setLoot({
+    { link = "currency:1", name = "Venom", quality = 4 },
+    { itemID = 111, quantity = 1, quality = 1 },
+  })
+  S.fire("LOOT_READY", false)
+  assertEq(ns.GetTotals(key, "session").catches, 1, "only the item is a catch")
+  assertEq(S.lootSlotCalls, 2, "both slots are looted")
+  assertEq(alerts, 0, "an untracked slot can't alert, whatever its quality")
+end)
+
+test("restore_sanitizes_known_fields_and_keeps_unknown_ones", function()
+  local snap = {
+    zones = {}, casts = "x", activeTime = {}, lastCastEpoch = "y", lastCastZone = 5,
+    lastCastAt = 123, futureField = 1,
+  }
+  local ns = loadAddon({ db = { version = 1, chars = { ["Tester-TestRealm"] = { session = snap } } } })
+  local restored = _G.FishTipsDB.chars["Tester-TestRealm"].session
+  assertTrue(restored == snap, "the snapshot is restored in place, not copied")
+  assertSame(restored, { zones = {}, casts = 0, activeTime = 0, futureField = 1 }, "restored snapshot")
+  assertEq(ns.GetTotals(ns.CharKey(), "session").casts, 0)
+end)
+
+test("restore_discards_a_snapshot_without_a_zones_table", function()
+  loadAddon({ db = { version = 1, chars = { ["Tester-TestRealm"] = { session = { zones = "bad", casts = 3 } } } } })
+  assertEq(_G.FishTipsDB.chars["Tester-TestRealm"].session, nil)
+end)
+
+test("reset_session_clears_the_snapshot_and_repaints_once", function()
+  local ns, S = loadFishing()
+  local key = ns.CharKey()
+  catchFish(S, 111, 2, 1)
+  assertTrue(_G.FishTipsDB.chars[key].session ~= nil, "a live session is linked into the saved data")
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  ns.ResetSession()
+  assertEq(_G.FishTipsDB.chars[key].session, nil, "the snapshot is gone")
+  assertEq(repaints, 1)
+  assertEq(ns.SessionElapsed(), 0)
+  assertEq(ns.GetTotals(key, "session").catches, 0)
+  assertEq(ns.GetTotals(key, "lifetime").catches, 2, "the history is untouched")
+end)
+
+test("default_settings_are_exactly_these", function()
+  local ns = loadAddon({})
+  assertSame(ns.GetSettings(), DEFAULT_SETTINGS, "settings")
+end)
+
+test("stored_data_after_an_outing_is_exactly_this", function()
+  local db = storedDataAfterOuting({})
+  assertSame(db.chars, { ["Tester-TestRealm"] = OUTING_CHARACTER }, "chars")
+  local settings = deepCopy(DEFAULT_SETTINGS)
+  settings.alertQuality, settings.includeJunk = "epic", false  -- the outing's two slash commands
+  assertSame(db, {
+    version = 1, addonVersion = "test", settings = settings,
+    chars = { ["Tester-TestRealm"] = OUTING_CHARACTER },
+  }, "saved data")
+end)
+
+test("current_location_has_exactly_these_fields", function()
+  local ns, S = loadAddon({})
+  assertSame(ns.GetCurrentLocation(),
+    { zone = "Zone1", subZone = "SubA", isSpecialPool = false, mapID = 1500 }, "location")
+  S.zone = ""
+  assertEq(ns.GetCurrentLocation().zone, "Unknown", "an empty zone name reads as unknown")
+end)
+
+test("demo_backs_the_read_seams_and_never_the_store", function()
+  local ns, S = loadFishing()
+  catchFish(S, 111, 1, 1)
+  ns.SetDemo(true)
+  assertEq(ns.GetSessionScope(), "Nariel-Silvermoon")
+  assertEq(ns.SessionElapsed(), 900)
+  assertSame(ns.GetCurrentLocation(),
+    { zone = "Voidstorm", subZone = "Oceanic Vortex", isSpecialPool = true, mapID = 2369 }, "demo location")
+  assertEq(ns.GetTotals("Nariel-Silvermoon", "session").casts, 78)
+  local rows = ns.GetSessionItems("Nariel-Silvermoon")
+  assertEq(#rows, 7)
+  assertEq(rows[1].itemID, 238366, "the most-caught fish leads")
+  assertEq(rows[1].count, 31)
+  assertEq(rows[7].itemID, 990001, "junk sorts last even when it is the most numerous")
+  for _, row in ipairs(rows) do assertEq(row.isNew, false, row.name .. " is not new in the demo") end
+  -- A real catch made while the demo is showing still goes to the real history.
+  catchFish(S, 111, 1, 1)
+  assertEq(_G.FishTipsDB.chars["Tester-TestRealm"].lifetime.zones.Zone1.subs.SubA.items[111].count, 2)
+  ns.SetDemo(false)
+  assertEq(ns.GetSessionScope(), "Tester-TestRealm")
+  assertEq(ns.GetCurrentLocation().zone, "Zone1")
+end)
+
+test("locale_scan_covers_every_code_file_the_toc_loads", function()
+  local scanned = {}
+  for _, file in ipairs(localeTools.SOURCE_FILES) do scanned[file] = true end
+  for _, file in ipairs(localeTools.tocFiles(root)) do
+    if not file:find("^Locales/") then
+      assertTrue(scanned[file], file .. " is loaded by the TOC but never scanned for string keys")
+    end
+  end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Anglin' Score and catch ranks (Score.lua): reading the Fishing Journal's text,
+-- telling what a catch changed, and showing nothing without evidence
+-- ---------------------------------------------------------------------------
+
+-- The first two lines of a fish's entry in each client language, with a score filled
+-- in and one rank word in its rank color: { score line, rank line, rank, rank word }.
+local JOURNAL_LINES = {
+  enUS = { "|cff69ccf0Anglin' Score:|r 81.2 points.", "|cff69ccf0Catch Rank:|r |cff0070ddPike|r", 3, "Pike" },
+  deDE = { "|cff69ccf0Angelwertung:|r 81,2 Punkte.", "|cff69ccf0Fangrang:|r |cffa335eeHai|r", 4, "Hai" },
+  frFR = { "|cff69ccf0Score de pêche :|r 81,2.", "|cff69ccf0Rang de capture :|r |cff0070ddbrochet|r", 3, "brochet" },
+  ruRU = { "|cff69ccf0Счет рыбалки:|r 81,2.", "|cff69ccf0Категория улова:|r |cff1eff00пескарь|r", 2, "пескарь" },
+  koKR = { "|cff69ccf0강태공 점수:|r 81.2점", "|cff69ccf0어획 등급:|r |cffffffff치어|r", 1, "치어" },
+  zhCN = { "|cff69ccf0钓鱼得分：|r81.2分。", "|cff69ccf0捕获等级：|r|cffff8000奖杯鱼|r", 5, "奖杯鱼" },
+  zhTW = { "|cff69ccf0釣魚分數：|r81.2分。", "|cff69ccf0漁獲等級：|r|cffffffff孔雀魚|r", 1, "孔雀魚" },
+  esES = { "|cff69ccf0Puntuación de pesca:|r 81,2 puntos.", "|cff69ccf0Rango de la captura:|r |cffffffffLebiste|r", 1, "Lebiste" },
+  esMX = { "|cff69ccf0Puntaje de pesca:|r 81.2 puntos.", "|cff69ccf0Rango de Rango de la pesca:|r |cffffffffLebiestes|r", 1, "Lebiestes" },
+  ptBR = { "|cff69ccf0Pontuação de pescaria:|r 81,2 pontos.", "|cff69ccf0Grau da captura:|r |cffffffffLebiste|r", 1, "Lebiste" },
+  itIT = { "|cff69ccf0Punteggio di Pesca:|r 81,2 punti.", "|cff69ccf0Grado di Cattura:|r |cffffffffBavosa|r", 1, "Bavosa" },
+}
+
+test("journal_text_reads_the_same_in_every_language", function()
+  local ns = loadAddon({})
+  local seen = 0
+  for code in pairs(localeTools.LOCALE_CODES) do
+    local lines = JOURNAL_LINES[code]
+    assertTrue(lines, code .. " has journal lines to test")
+    seen = seen + 1
+    -- Either decimal mark, whichever the client writes.
+    for _, mark in ipairs({ ".", "," }) do
+      local scoreLine = lines[1]:gsub("81[%.,]2", "81" .. mark .. "2")
+      local text = scoreLine .. "\r\n\r\n" .. lines[2] .. "\r\n\r\nLives in 2 zones and 30 pools.\r\n"
+      local recognized, score, rank, rankName = ns.ParseJournalText(text)
+      assertTrue(recognized, code .. ": the two labelled lines are found")
+      assertEq(score, 81.2, code .. " score with a '" .. mark .. "'")
+      assertEq(rank, lines[3], code .. " rank, by its color")
+      assertEq(rankName, lines[4], code .. " rank word, as the game wrote it")
+    end
+  end
+  assertEq(seen, 11, "every client language")
+end)
+
+test("journal_text_of_a_fish_with_no_score_yet", function()
+  local ns = loadAddon({})
+  local function parse(scoreLine, rankLine)
+    return { ns.ParseJournalText(scoreLine .. "\n\n" .. rankLine .. "\n\nA fish from 3 rivers.\n") }
+  end
+  assertSame(parse("|cff69ccf0Anglin' Score:|r  points.", "|cff69ccf0Catch Rank:|r "),
+    { true }, "both values empty")
+  assertSame(parse("|cff69ccf0Anglin' Score:|r  points.",
+    "|cff69ccf0Catch Rank:|r [|cffffffffGuppy|r][|cff1eff00Minnow|r][|cff0070ddPike|r][|cffa335eeShark|r][|cffff8000Trophy|r]"),
+    { true }, "every rank word at once is no rank")
+  assertSame(parse("|cff69ccf0Anglin' Score:|r 0 points.", "|cff69ccf0Catch Rank:|r |cffffffffGuppy|r"),
+    { true, 0, 1, "Guppy" }, "a zero is read as written; what it means is decided later")
+  assertSame(parse("|cff69ccf0Anglin' Score:|r 81.2 points.", "|cff69ccf0Catch Rank:|r |cff123456Whale|r"),
+    { true, 81.2 }, "a word in no rank's color is not a rank")
+  assertSame(parse("|cff69ccf0Anglin' Score:|r 81.2 points.", "|cff69ccf0Catch Rank:|r |CFF0070DDPike|R"),
+    { true, 81.2 }, "the color escape is lowercase |c, as the game writes it")
+  assertSame(parse("|cff69ccf0Anglin' Score:|r 81.2 points.", "|cff69ccf0Catch Rank:|r |cff0070DDPike|R"),
+    { true, 81.2, 3, "Pike" }, "hex digits and the closing |R in either case")
+end)
+
+test("journal_text_in_another_layout_is_not_recognized", function()
+  local ns = loadAddon({})
+  assertEq(ns.ParseJournalText(""), false)
+  assertEq(ns.ParseJournalText("Anglin' Score: 81.2 points.\nCatch Rank: Pike\n"), false, "no colored labels")
+  assertEq(ns.ParseJournalText("|cff69ccf0Anglin' Score:|r 81.2 points."), false, "only one labelled line")
+  assertEq(ns.ParseJournalText("A new opening line.\n|cff69ccf0Anglin' Score:|r 81.2 points.\n|cff69ccf0Catch Rank:|r |cff0070ddPike|r"),
+    false, "the labelled lines no longer come first")
+  -- The game's "|n" line break is a line break too.
+  assertSame({ ns.ParseJournalText("|cff69ccf0Anglin' Score:|r 81.2 points.|n|cff69ccf0Catch Rank:|r |cff0070ddPike|r") },
+    { true, 81.2, 3, "Pike" })
+end)
+
+test("journal_numbers_read_in_every_style", function()
+  local ns = loadAddon({})
+  local function total(s) return ns.ParseJournalTotal(totalText(s)) end
+  assertEq(total("2,143.6"), 2143.6)
+  assertEq(total("2.143,6"), 2143.6)
+  assertEq(total("2 143,6"), 2143.6)
+  assertEq(total("2\194\160143,6"), 2143.6, "a no-break space groups thousands")
+  assertEq(total("2\226\128\175143,6"), 2143.6, "so does a narrow one")
+  assertEq(total("2'143.6"), 2143.6)
+  assertEq(total("2143.6"), 2143.6)
+  assertEq(total("2143"), 2143)
+  assertEq(total("2,143"), 2143, "three digits after the mark: thousands, not decimals")
+  assertEq(total("2.143"), 2143)
+  assertEq(total("2,800.0"), 2800)
+  assertEq(total("81.25"), 81.25)
+  assertEq(total("0"), 0)
+  assertEq(total(""), nil, "no number at all")
+  assertEq(ns.ParseJournalTotal("Catch 28 fish.\n\nNo labelled line here: 2,143.6 points.\n"), nil,
+    "only the labelled line is read")
+end)
+
+test("scoring_fish_table_is_wellformed", function()
+  local ns = loadAddon({})
+  local count, spells = 0, {}
+  for itemID, spellID in pairs(ns.ScoringFish) do
+    count = count + 1
+    assertTrue(type(itemID) == "number" and itemID > 0, "item ID " .. tostring(itemID))
+    assertTrue(type(spellID) == "number" and spellID > 0, "journal spell of " .. tostring(itemID))
+    assertTrue(not spells[spellID], "journal spell " .. tostring(spellID) .. " belongs to one fish")
+    spells[spellID] = true
+  end
+  assertEq(count, 28, "the fish that carry a catch rank")
+  assertTrue(not spells[TOTAL_SPELL], "the total's entry is not a fish")
+end)
+
+test("scores_load_lazily_at_the_first_cast", function()
+  local ns, S = loadAddon({})
+  assertEq(#S.frames, 2, "Core's frame and the score reader's")
+  assertSame(scoreFrame(S).events, {}, "nothing is listened to before it is needed")
+  assertEq(#S.spellRequests, 0, "and the client is asked for nothing")
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  cast(S)
+  assertEq(#S.spellRequests, 29, "every fish's entry and the total, once")
+  assertSame(scoreFrame(S).events, { SPELL_TEXT_UPDATE = true, SPELL_DATA_LOAD_RESULT = true },
+    "now it listens for the texts")
+  assertSame(ns.GetFishScore(LYNXFISH), { score = 81.2, rank = 3, rankName = "Pike" },
+    "a text the client already had is read at once")
+  S.advance(20)
+  cast(S)
+  assertEq(#S.spellRequests, 29, "a later cast asks for nothing more")
+end)
+
+test("a_score_shows_only_once_the_game_reports_one", function()
+  local ns, S = loadFishing()
+  local repaints, alerts = 0, 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  ns.RegisterCatchAlert(function() alerts = alerts + 1 end)
+  assertEq(ns.HasFishScore(LYNXFISH), false, "no text yet")
+  assertEq(ns.GetFishScore(LYNXFISH), nil)
+  assertEq(ns.GetScoreTotal(), nil)
+  assertEq(ns.ScoreTooltipLines(LYNXFISH), nil)
+  setFish(ns, S, LYNXFISH, nil, nil)
+  arrive(ns, S, LYNXFISH)
+  assertEq(ns.HasFishScore(LYNXFISH), false, "an empty score is no score")
+  setFish(ns, S, LYNXFISH, "0", 1)
+  arrive(ns, S, LYNXFISH)
+  assertEq(ns.HasFishScore(LYNXFISH), false, "neither is a zero")
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  arrive(ns, S, LYNXFISH)
+  assertEq(ns.HasFishScore(LYNXFISH), true)
+  assertEq(ns.HasFishScore(111), false, "a fish outside the journal never has one")
+  assertEq(ns.GetFishScore(111), nil)
+  assertTrue(repaints >= 1, "a text that arrives repaints the window")
+  assertEq(alerts, 0, "and first sight is never an event")
+  S.spellDescriptions[TOTAL_SPELL] = totalText("0")
+  S.fire("SPELL_TEXT_UPDATE", TOTAL_SPELL)
+  assertEq(ns.GetScoreTotal(), nil, "a Warband that has scored nothing is shown no total")
+  S.spellDescriptions[TOTAL_SPELL] = totalText("2,143.6")
+  S.fire("SPELL_DATA_LOAD_RESULT", TOTAL_SPELL, true)
+  assertSame(ns.GetScoreTotal(), { total = 2143.6, goal = 2500, max = 2800 }, "total")
+  assertEq(ns.ScoreTotalText(ns.GetScoreTotal()), "2,143.6 / 2,500")
+  S.spellDescriptions[TOTAL_SPELL] = totalText("2,612.4")
+  S.fire("SPELL_TEXT_UPDATE", TOTAL_SPELL)
+  assertSame(ns.GetScoreTotal(), { total = 2612.4, goal = 2800, max = 2800 },
+    "past the achievement, the goal is the maximum")
+  assertEq(ns.ScoreTotalText(ns.GetScoreTotal()), "2,612.4 / 2,800")
+end)
+
+test("the_total_is_there_for_an_empty_session", function()
+  -- The total is the Warband's, not the list's: it needs no cast and no catch.
+  local ns, S = loadAddon({})
+  S.spellDescriptions[TOTAL_SPELL] = totalText("2,143.6")
+  assertEq(#ns.GetSessionItems(ns.CharKey()), 0, "nothing cast, nothing caught")
+  assertSame(ns.GetScoreTotal(), { total = 2143.6, goal = 2500, max = 2800 }, "total")
+  assertEq(#S.spellRequests, 29, "asking for it is what loads the journal")
+end)
+
+test("a_catch_that_raises_the_rank_marks_the_gain_and_alerts_once", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  cast(S)
+  local log, payload = {}, nil
+  ns.RegisterRefresh(function() log[#log + 1] = "repaint" end)
+  ns.RegisterCatchAlert(function(items)
+    log[#log + 1] = "alert"
+    payload = deepCopy(items)
+  end)
+  hookFish(S, LYNXFISH, "Lynxfish")
+  assertEq(table.concat(log, ","), "repaint", "the catch is on screen; there is nothing to announce yet")
+  assertSame(scoreFrame(S).events, {
+    SPELL_TEXT_UPDATE = true, SPELL_DATA_LOAD_RESULT = true, LOOT_CLOSED = true, CRITERIA_UPDATE = true,
+  }, "the fish is watched")
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  S.fire("LOOT_CLOSED")
+  assertEq(table.concat(log, ","), "repaint,repaint,alert", "the new score is on screen before it is announced")
+  -- Out of the box the rank-up is a chat line only: the payload says to skip the sound.
+  assertSame(payload, { silent = true, {
+    itemID = LYNXFISH, name = "Lynxfish", link = "item:" .. LYNXFISH, quality = 1,
+    rankUp = true, rank = 3, rankName = "Pike", score = 81.2,
+    line = "item:" .. LYNXFISH .. " is now |cff0070ddPike|r (81.2)",
+  } }, "rank-up payload")
+  assertNear(ns.GetFishScore(LYNXFISH, true).gain, 2.9, "this session's gain")
+  assertEq(ns.GetFishScore(LYNXFISH).gain, nil, "the gain is given only when asked for")
+  assertNear(_G.FishTipsDB.chars["Tester-TestRealm"].session.scoreGain[LYNXFISH], 2.9, "kept with the session")
+  assertSame(ns.ScoreTooltipLines(LYNXFISH), {
+    { left = "Anglin' Score", right = "81.2 / 100" },
+    { left = "Catch Rank", right = "Pike", rank = 3 },
+    { left = "This session", right = "+2.9" },
+  }, "tooltip lines")
+  S.fire("CRITERIA_UPDATE")
+  S.fire("SPELL_TEXT_UPDATE", ns.ScoringFish[LYNXFISH])
+  assertEq(table.concat(log, ","), "repaint,repaint,alert", "an unchanged text is not announced again")
+end)
+
+test("a_gain_without_a_rank_change_is_quiet", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  cast(S)
+  local repaints, alerts = 0, 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  ns.RegisterCatchAlert(function() alerts = alerts + 1 end)
+  hookFish(S, LYNXFISH)
+  setFish(ns, S, LYNXFISH, "79.0", 2)
+  S.fire("CRITERIA_UPDATE")  -- achievement progress moved: the journal is re-read
+  assertNear(ns.GetFishScore(LYNXFISH, true).gain, 0.7)
+  assertEq(repaints, 2, "the catch, then the new score")
+  assertEq(alerts, 0, "no sound and no chat line for a plain gain")
+end)
+
+test("the_rank_up_sound_is_opt_in", function()
+  -- Whether a rank-up's payload is silent, for a given stored setting.
+  local function silentWith(settings)
+    local ns, S = loadAddon({ db = { settings = settings } })
+    setFish(ns, S, LYNXFISH, "78.3", 2)
+    cast(S)
+    local fires, silent, line = 0, nil, nil
+    ns.RegisterCatchAlert(function(items)
+      fires = fires + 1
+      silent, line = items.silent, items[1].line
+    end)
+    hookFish(S, LYNXFISH)
+    setFish(ns, S, LYNXFISH, "81.2", 3)
+    S.fire("LOOT_CLOSED")
+    assertEq(fires, 1, "the rank-up is announced either way")
+    assertEq(line, "item:" .. LYNXFISH .. " is now |cff0070ddPike|r (81.2)", "with its chat line")
+    return silent
+  end
+  assertEq(silentWith({}), true, "no sound out of the box")
+  assertEq(silentWith({ rankSound = true }), nil, "the sound plays once it is turned on")
+  assertEq(silentWith({ rankSound = "yes" }), true, "a malformed setting reads as off")
+end)
+
+test("a_catch_alert_is_never_marked_silent", function()
+  local ns, S = loadFishing()
+  local payload
+  ns.RegisterCatchAlert(function(items) payload = items end)
+  S.setLoot({ { itemID = 111, name = "BlueFish", quantity = 1, quality = 3 } })
+  S.fire("LOOT_READY", false)
+  assertEq(payload.silent, nil, "a rare catch always sounds")
+end)
+
+test("a_rise_nobody_fished_for_is_not_a_gain", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, "50.0", 1)
+  cast(S)
+  local alerts = 0
+  ns.RegisterCatchAlert(function() alerts = alerts + 1 end)
+  setFish(ns, S, LYNXFISH, "81.2", 3)  -- an old text replaced by the current one, say
+  arrive(ns, S, LYNXFISH)
+  assertEq(ns.GetFishScore(LYNXFISH).score, 81.2, "the new value is shown")
+  assertEq(ns.GetFishScore(LYNXFISH, true).gain, nil, "but it is nobody's gain")
+  assertEq(alerts, 0)
+  assertEq(_G.FishTipsDB.chars["Tester-TestRealm"].session.scoreGain, nil)
+end)
+
+test("a_late_update_still_credits_the_fish_it_belongs_to", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  setFish(ns, S, WYRMFISH, "60.0", 1)
+  cast(S)
+  hookFish(S, LYNXFISH)
+  S.fire("LOOT_CLOSED")  -- the journal hasn't caught up with the catch yet
+  assertEq(ns.GetFishScore(LYNXFISH, true).gain, nil)
+  S.advance(20)
+  cast(S)
+  hookFish(S, WYRMFISH)
+  setFish(ns, S, LYNXFISH, "79.0", 2)  -- only now does the first catch show
+  S.fire("LOOT_CLOSED")
+  assertNear(ns.GetFishScore(LYNXFISH, true).gain, 0.7, "the fish whose score rose gets the gain")
+  assertEq(ns.GetFishScore(WYRMFISH, true).gain, nil, "not the fish caught last")
+end)
+
+test("a_first_catch_alerts_only_above_the_lowest_rank", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, nil, nil)
+  setFish(ns, S, WYRMFISH, nil, nil)
+  cast(S)
+  local alerted = {}
+  ns.RegisterCatchAlert(function(items)
+    for _, it in ipairs(items) do alerted[#alerted + 1] = it.itemID end
+  end)
+  hookFish(S, LYNXFISH)
+  setFish(ns, S, LYNXFISH, "43.5", 1)
+  S.fire("LOOT_CLOSED")
+  assertEq(#alerted, 0, "the lowest rank is where every fish starts")
+  assertEq(ns.GetFishScore(LYNXFISH).score, 43.5)
+  assertEq(ns.GetFishScore(LYNXFISH, true).gain, nil, "a first score is not a gain")
+  S.advance(20)
+  cast(S)
+  hookFish(S, WYRMFISH)
+  setFish(ns, S, WYRMFISH, "82.0", 3)
+  S.fire("LOOT_CLOSED")
+  assertSame(alerted, { WYRMFISH }, "landing above it is news")
+end)
+
+test("a_catch_is_watched_for_two_casts", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  cast(S)
+  hookFish(S, LYNXFISH)
+  S.fire("LOOT_CLOSED")
+  cast(S)
+  assertTrue(scoreFrame(S).events.CRITERIA_UPDATE, "still watched after one cast")
+  cast(S)
+  assertSame(scoreFrame(S).events, { SPELL_TEXT_UPDATE = true, SPELL_DATA_LOAD_RESULT = true },
+    "let go after the second")
+  setFish(ns, S, LYNXFISH, "79.0", 2)
+  arrive(ns, S, LYNXFISH)
+  assertEq(ns.GetFishScore(LYNXFISH, true).gain, nil, "a rise this late is no longer the catch's")
+end)
+
+test("an_unreadable_journal_text_asks_for_a_report_once", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, nil, nil)
+  S.spellDescriptions[ns.ScoringFish[WYRMFISH]] = "Anglin' Score: 81.2 points.\nCatch Rank: Pike\n"
+  cast(S)
+  hookFish(S, LYNXFISH)
+  S.fire("LOOT_CLOSED")
+  assertEq(#S.printed, 0, "an empty score in a known layout is not a fault")
+  S.advance(20)
+  cast(S)
+  assertEq(#S.printed, 0, "and an unread fish nobody caught proves nothing")
+  hookFish(S, WYRMFISH)
+  S.fire("LOOT_CLOSED")
+  assertEq(#S.printed, 1)
+  assertEq(S.printed[1], PREFIX .. "couldn't read a fish's Anglin' Score from the Fishing Journal. "
+    .. "This shouldn't happen -- please report it so we can look into it.")
+  S.advance(20)
+  cast(S)
+  hookFish(S, WYRMFISH)
+  S.fire("LOOT_CLOSED")
+  assertEq(#S.printed, 1, "once per login")
+  assertEq(ns.HasFishScore(WYRMFISH), false, "and nothing is shown for it")
+end)
+
+test("a_text_the_client_wont_hand_out_is_skipped", function()
+  local ns, S = loadAddon({})
+  local SECRET = {}
+  _G.issecretvalue = function(v) return v == SECRET end
+  S.spellDescriptions[ns.ScoringFish[LYNXFISH]] = SECRET
+  cast(S)
+  assertEq(ns.HasFishScore(LYNXFISH), false)
+  S.fire("SPELL_TEXT_UPDATE", SECRET)  -- a spell ID that is secret is left alone too
+  assertEq(ns.HasFishScore(LYNXFISH), false)
+  _G.issecretvalue = nil
+end)
+
+test("score_gains_survive_a_reload_and_end_with_the_session", function()
+  local ns, S = loadAddon({})
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  cast(S)
+  hookFish(S, LYNXFISH)
+  setFish(ns, S, LYNXFISH, "79.0", 2)
+  S.fire("LOOT_CLOSED")
+  local saved = deepCopy(_G.FishTipsDB)
+  local ns2, S2 = loadAddon({ db = saved })  -- a /reload: the saved data comes back
+  assertNear(ns2.GetScoreGain(LYNXFISH), 0.7, "restored with the session")
+  setFish(ns2, S2, LYNXFISH, "79.0", 2)
+  assertNear(ns2.GetFishScore(LYNXFISH, true).gain, 0.7, "the marker is back on the row")
+  ns2.ResetSession()
+  assertEq(ns2.GetScoreGain(LYNXFISH), nil, "a new session starts without it")
+  assertEq(ns2.GetFishScore(LYNXFISH, true).gain, nil)
+end)
+
+test("restore_drops_malformed_score_gains", function()
+  local function restored(scoreGain)
+    loadAddon({ db = { version = 1, chars = {
+      ["Tester-TestRealm"] = { session = { zones = {}, scoreGain = scoreGain } },
+    } } })
+    return _G.FishTipsDB.chars["Tester-TestRealm"].session.scoreGain
+  end
+  assertEq(restored("x"), nil)
+  assertSame(restored({ [LYNXFISH] = 1.5, [WYRMFISH] = "a", name = 2 }), { [LYNXFISH] = 1.5 }, "score gains")
+end)
+
+test("score_text_formats", function()
+  local ns = loadAddon({})
+  assertEq(ns.FormatScore(81.2), "81.2")
+  assertEq(ns.FormatScore(100), "100.0")
+  assertEq(ns.FormatScore(99.96), "100.0", "rounds up into the next whole number")
+  assertEq(ns.FormatScore(2143.6), "2,143.6")
+  assertEq(ns.FormatScore(2.9000000000000057), "2.9", "a gain computed from two scores")
+  assertEq(ns.ScoreLabel({ score = 81.2, rank = 3, rankName = "Pike" }), "Pike 81.2")
+  assertEq(ns.ScoreLabel({ score = 100, rank = 5, rankName = "Trophy" }), "Trophy",
+    "at the maximum the number says nothing more")
+  assertEq(ns.ScoreLabel({ score = 96.1, rank = 5, rankName = "Trophy" }), "Trophy 96.1",
+    "the number is dropped for the maximum only, whatever the rank")
+  assertEq(ns.ScoreLabel({ score = 81.2 }), "81.2", "a score whose rank couldn't be read")
+  local T = ns.NewLocale("xxXX")
+  ns.SetLocale("xxXX")
+  T.DECIMAL_SEPARATOR, T.THOUSANDS_SEPARATOR = ",", "."
+  assertEq(ns.FormatScore(2143.6), "2.143,6", "number style follows the text language")
+  T.DECIMAL_SEPARATOR = "%"
+  assertEq(ns.FormatScore(81.2), "81%2", "a pattern-special character is taken literally")
+end)
+
+test("demo_has_scores_of_its_own", function()
+  local ns, S = loadAddon({})
+  ns.SetDemo(true)
+  assertSame(ns.GetFishScore(LYNXFISH, true), { score = 81.2, rank = 3, rankName = "Pike", gain = 2.9 }, "demo score")
+  assertEq(ns.GetFishScore(LYNXFISH).gain, nil)
+  assertEq(ns.HasFishScore(LYNXFISH), true)
+  assertEq(ns.HasFishScore(990001), false, "the demo's junk has none")
+  assertSame(ns.GetScoreTotal(), { total = 2143.6, goal = 2500, max = 2800 }, "demo total")
+  assertEq(#S.spellRequests, 0, "the journal is never asked while the demo shows")
+  ns.GetSettings().anglinScore = false
+  assertEq(ns.GetFishScore(LYNXFISH), nil, "the setting still decides")
+  assertEq(ns.GetScoreTotal(), nil)
+end)
+
+-- An outing in which a scoring fish is caught and its score and rank rise: everything
+-- the feature reacts to. Returns ns, S and a function giving how many alerts fired.
+local function scoringOuting(opts)
+  local ns, S = loadAddon(opts)
+  local alerts = 0
+  ns.RegisterCatchAlert(function() alerts = alerts + 1 end)
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  S.spellDescriptions[TOTAL_SPELL] = totalText("2,140.7")
+  cast(S)
+  hookFish(S, LYNXFISH, "Lynxfish")
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  S.spellDescriptions[TOTAL_SPELL] = totalText("2,143.6")
+  S.fire("LOOT_CLOSED")
+  S.fire("CRITERIA_UPDATE")
+  S.advance(20)
+  cast(S)
+  return ns, S, function() return alerts end
+end
+
+-- What that outing stores for the character, apart from the score gain.
+local function scoringOutingCharacter()
+  local zones = { Zone1 = { mapID = 1500, subs = { SubA = { mapID = 1500, items = {
+    [LYNXFISH] = { count = 1, name = "Lynxfish", quality = 1, link = "item:" .. LYNXFISH },
+  } } } } }
+  return {
+    lifetime = { casts = 2, zones = deepCopy(zones) },
+    session = {
+      casts = 2, activeTime = 20, zones = zones,
+      lastCastAt = 1020, lastCastEpoch = 1720000020, lastCastZone = "Zone1",
+    },
+  }
+end
+
+local LYNXFISH_ROW = {
+  itemID = LYNXFISH, count = 1, name = "Lynxfish", quality = 1, link = "item:" .. LYNXFISH, isNew = true,
+}
+
+test("with_the_score_off_nothing_about_it_happens", function()
+  local ns, S, alerts = scoringOuting({ db = { settings = { anglinScore = false } } })
+  local key = ns.CharKey()
+  assertEq(#S.spellRequests, 0, "the client is asked for nothing")
+  assertSame(scoreFrame(S).events, {}, "no event is listened to")
+  assertEq(alerts(), 0, "nothing is announced")
+  assertEq(ns.HasFishScore(LYNXFISH), false)
+  assertEq(ns.GetFishScore(LYNXFISH, true), nil)
+  assertEq(ns.GetScoreTotal(), nil)
+  assertEq(ns.ScoreTooltipLines(LYNXFISH), nil)
+  -- What is handed out and what is saved are what they were before scores existed.
+  assertSame(ns.GetSessionItems(key), { LYNXFISH_ROW }, "session rows")
+  assertSame(_G.FishTipsDB.chars[key], scoringOutingCharacter(), "saved character")
+end)
+
+test("with_the_score_on_only_the_gain_is_added_to_what_is_saved", function()
+  local ns, S, alerts = scoringOuting({})
+  local key = ns.CharKey()
+  assertEq(alerts(), 1, "the rank-up")
+  assertSame(ns.GetSessionItems(key), { LYNXFISH_ROW }, "rows carry no score fields: the window asks the score seam")
+  assertSame(ns.GetScoreTotal(), { total = 2143.6, goal = 2500, max = 2800 }, "total")
+  local saved = deepCopy(_G.FishTipsDB.chars[key])
+  assertNear(saved.session.scoreGain[LYNXFISH], 2.9)
+  saved.session.scoreGain = nil
+  assertSame(saved, scoringOutingCharacter(), "saved character, the gain aside")
+  assertEq(#S.spellRequests, 29 + 2 * 3, "the load, then the fish and the total at each of three re-reads")
+end)
+
+test("the_other_pins_hold_with_the_score_off", function()
+  local db = storedDataAfterOuting({ db = { settings = { anglinScore = false } } })
+  local settings = deepCopy(DEFAULT_SETTINGS)
+  settings.alertQuality, settings.includeJunk, settings.anglinScore = "epic", false, false
+  assertSame(db, {
+    version = 1, addonVersion = "test", settings = settings,
+    chars = { ["Tester-TestRealm"] = OUTING_CHARACTER },
+  }, "saved data")
+end)
+
+test("turning_the_score_off_takes_effect_at_once", function()
+  local ns, S = scoringOuting({})
+  assertEq(ns.HasFishScore(LYNXFISH), true)
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  slash(S, "score off")
+  assertEq(repaints, 1, "the window repaints without it")
+  assertSame(scoreFrame(S).events, {}, "every event is dropped")
+  assertEq(ns.GetFishScore(LYNXFISH), nil)
+  assertEq(ns.GetScoreTotal(), nil)
+  local asked = #S.spellRequests
+  S.advance(20)
+  cast(S)
+  hookFish(S, LYNXFISH)
+  S.fire("LOOT_CLOSED")
+  assertEq(#S.spellRequests, asked, "and nothing more is asked of the client")
+  slash(S, "score on")
+  assertEq(ns.HasFishScore(LYNXFISH), true, "back on, it reads again at the first need")
+end)
+
+test("the_options_checkbox_applies_the_score_setting", function()
+  local ns, S = loadAddon({ setup = function(st) st.installSettingsPanel() end })
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  cast(S)
+  assertEq(ns.HasFishScore(LYNXFISH), true)
+  ns.GetSettings().anglinScore = false  -- what the checkbox does to the bound table
+  S.panel.callbacks["FishTips_anglinScore"]()
+  assertSame(scoreFrame(S).events, {}, "unchecking it stops the listening")
+  assertEq(ns.HasFishScore(LYNXFISH), false)
+  assertTrue(S.panel.byKey.rankSound.enabled() == false, "and grays out the sound option nested under it")
 end)
 
 -- ---------------------------------------------------------------------------

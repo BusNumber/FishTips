@@ -5,7 +5,7 @@
 local M = {}
 
 -- The files that read the string table (ns.L). Locales/ files define it.
-M.SOURCE_FILES = { "Locale.lua", "Core.lua", "Casting.lua", "UI.lua", "Settings.lua" }
+M.SOURCE_FILES = { "Locale.lua", "Core.lua", "Score.lua", "Casting.lua", "UI.lua", "Settings.lua" }
 M.BASE_LOCALE = "Locales/enUS.lua"
 
 -- The client languages a translation file may register (GetLocale() values).

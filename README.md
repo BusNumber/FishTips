@@ -11,10 +11,11 @@ you fish.
 ```
 Fish & Tips — this session                  78 casts · 284 catches/hr
   Voidstorm — Oceanic Vortex
-    🐟 Voidscale Eel ......... 23 (32%)
-    🐟 Abyssal Pike .......... 18 (25%)
-    🐟 Stormfin Darter ....... 15 (21%)
+    🐟 Hollow Grouper ........ 23 (32%)   ▲ Pike 81.2
+    🐟 Shimmersiren .......... 18 (25%)   Trophy
+    🐟 Null Voidfish ......... 15 (21%)   Minnow 76.4
     +4 more v
+  Anglin' Score                             2,143.6 / 2,500
   78 casts · 71 catches · 284/hr · 15m      1,234 🪙 (4,936 🪙/hr)
 ```
 
@@ -28,6 +29,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
   tooltip, shift-click links it in chat, and the mouse wheel scrolls the list. Gray junk
   sorts to the bottom so real catches stay on top, or you can hide it entirely. It keeps
   being tracked either way.
+- **Anglin' Score and catch ranks.** Every fish with a catch rank shows its rank and
+  Anglin' Score right in the list, with your Warband's total toward the Briny Best
+  underneath, so you can stop opening the Fishing Journal after every catch.
 - **Fishing-only auto-loot.** Click the bobber and the whole catch is looted for you.
   Mobs and chests are left alone. Because the addon does the looting, your counts are
   exact: no fish slips past the counter. Turn auto-loot off and your catches are still
@@ -52,9 +56,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
 - **Casting your way.** A keybind, the classic double-right-click on the water, both, or
   neither.
 
-Out of the box, tracking, auto-loot, rare-catch alerts and gold values are on (gold
-values only show with Auctionator installed). Casting, high-value alerts and the minimap
-button are off until you turn them on.
+Out of the box, tracking, auto-loot, catch ranks, rare-catch alerts and gold values are
+on (gold values only show with Auctionator installed). Casting, high-value alerts, the
+rank-up sound and the minimap button are off until you turn them on.
 
 ## Installation
 
@@ -94,6 +98,8 @@ too:
 | `/ft alerts rare\|epic` | The quality that triggers an alert |
 | `/ft alerts value on\|off` | High-value alerts (needs Auctionator) |
 | `/ft alerts value <gold>` | The gold amount that triggers one, from 10 to 1000 |
+| `/ft alerts rank on\|off` | A sound when a fish reaches a new catch rank |
+| `/ft score on\|off` | Catch ranks and Anglin' Scores in the window |
 | `/ft junk on\|off` | Show gray junk in the list and totals |
 | `/ft junksort on\|off` | Keep junk at the bottom of the list |
 | `/ft icons on\|off` | Item icons in the catch list |

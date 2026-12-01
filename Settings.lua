@@ -23,6 +23,8 @@ local DEFAULTS = {
   alertQuality = "rare",    -- alert threshold: "rare" (quality >= 3) | "epic" (>= 4)
   valueAlerts = false,      -- also alert on unit price >= alertValueGold; opt-in (a low default in a gold farm would alert constantly), needs pricing active
   alertValueGold = 100,     -- value-alert threshold in whole gold (per fish, not per stack)
+  anglinScore = true,       -- show catch ranks and Anglin' Scores (read live by Score.lua)
+  rankSound = false,        -- also play the alert sound on a catch rank-up (its chat line prints regardless); needs anglinScore
   sessionEnd = "idle",      -- when a NEW session starts: "manual" | "idle" | "zone" | "zoneidle"
   sessionIdleMinutes = 30,  -- inactivity threshold (minutes since last cast) for idle/zoneidle
   sessionPause = true,      -- session clock counts inter-cast gaps only up to the grace below
@@ -89,6 +91,8 @@ local function applyDefaults(s)
   if type(s.alertValueGold) ~= "number" then s.alertValueGold = DEFAULTS.alertValueGold end
   if s.alertValueGold < 10 then s.alertValueGold = 10
   elseif s.alertValueGold > 1000 then s.alertValueGold = 1000 end
+  if type(s.anglinScore) ~= "boolean" then s.anglinScore = DEFAULTS.anglinScore end
+  if type(s.rankSound) ~= "boolean" then s.rankSound = DEFAULTS.rankSound end
   if type(s.sessionPause) ~= "boolean" then s.sessionPause = DEFAULTS.sessionPause end
   if type(s.autoHide) ~= "boolean" then s.autoHide = DEFAULTS.autoHide end
   if type(s.includeJunk) ~= "boolean" then s.includeJunk = DEFAULTS.includeJunk end
@@ -235,6 +239,21 @@ function RegisterPanel()
     valueOptions, L.OPT_ALERT_VALUE_TIP)
   -- This nesting IS truthful: with value alerts off the threshold has no effect.
   valueGoldInit:SetParentInitializer(valueInit, function() return settings.valueAlerts end)
+
+  -- Anglin' Score -------------------------------------------------------------------------
+  layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.HEADER_SCORE))
+  local scoreInit = Settings.CreateCheckbox(category, Register("anglinScore", L.OPT_SCORE),
+    L.OPT_SCORE_TIP)
+  -- Off must take effect at once: Score.lua stops listening and forgets what it read.
+  Settings.SetOnValueChangedCallback(addonName .. "_anglinScore", function()
+    if ns.ScoreSettingChanged then ns.ScoreSettingChanged() end
+  end)
+  -- Off by default: the sound is the rare-catch fanfare, and a rank-up matters to fewer
+  -- players than a rare catch does. The rank-up's chat line prints either way.
+  local rankSoundInit = Settings.CreateCheckbox(category, Register("rankSound", L.OPT_RANK_SOUND),
+    L.OPT_RANK_SOUND_TIP)
+  -- A real dependency: a rank-up is only known while scores are being read.
+  rankSoundInit:SetParentInitializer(scoreInit, function() return settings.anglinScore end)
 
   -- Sessions ------------------------------------------------------------------------------
   -- Session boundaries and the clock are judged live in Core (lazily, at the next cast),
@@ -405,13 +424,32 @@ SlashCmdList["FISHTIPS"] = function(msg)
           .. (settings.valueAlerts and "on" or "off")
           .. ", " .. (settings.alertValueGold or 100) .. "g)")
       end
+    elseif sub == "rank" then
+      if arg == "on" or arg == "off" then
+        settings.rankSound = (arg == "on")
+        say(L.CHAT_SET_RANK_SOUND:format(arg))
+      else
+        say("alerts rank: on | off  (currently " .. (settings.rankSound and "on" or "off") .. ")")
+      end
     else
-      say("alerts: on | off | rare | epic | value ...  (currently "
+      say("alerts: on | off | rare | epic | value ... | rank ...  (currently "
         .. (settings.catchAlerts ~= false and "on" or "off")
         .. ", " .. (settings.alertQuality or "rare")
         .. "; value " .. (settings.valueAlerts and "on" or "off")
-        .. ", " .. (settings.alertValueGold or 100) .. "g)")
+        .. ", " .. (settings.alertValueGold or 100) .. "g"
+        .. "; rank sound " .. (settings.rankSound and "on" or "off") .. ")")
     end
+  elseif cmd == "score" then
+    if rest == "on" or rest == "off" then
+      settings.anglinScore = (rest == "on")
+      if ns.ScoreSettingChanged then ns.ScoreSettingChanged() end
+      say(L.CHAT_SET_SCORE:format(rest))
+    else
+      say("score: on | off  (currently " .. (settings.anglinScore ~= false and "on" or "off") .. ")")
+    end
+  elseif cmd == "scoredebug" then
+    -- Dev-only (like castdebug): what the Fishing Journal's text says and how it was read.
+    if ns.ScoreDebug then ns.ScoreDebug() end
   elseif cmd == "alerttest" then
     -- Dev-only (like castdebug): preview the alert sound + chat line without fishing.
     -- Bypasses the Core gate on purpose -- it exercises delivery, not policy.
@@ -506,6 +544,6 @@ SlashCmdList["FISHTIPS"] = function(msg)
     if ns.SetDemo then ns.SetDemo(on) end
     say("demo data " .. (on and "on." or "off."))
   else
-    say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  junk on|off  |  junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off")
+    say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  alerts rank on|off  |  score on|off  |  junk on|off  |  junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off")
   end
 end

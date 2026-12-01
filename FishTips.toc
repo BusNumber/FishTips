@@ -1,7 +1,7 @@
 ## Interface: 120105, 120107
 ## Title: Fish & Tips
 ## Notes: Per-location catch tracking with fishing-only auto-loot, double-right-click cast, and Auctionator price integration.
-## Version: 1.7.1
+## Version: 1.8.0
 ## Author: BusNumber
 ## Category: Professions
 ## IconTexture: Interface\Icons\inv_fishingpole_05
@@ -17,6 +17,7 @@ Locale.lua
 Locales\enUS.lua
 # Translations go here, one line each: Locales\<code>.lua
 Core.lua
+Score.lua
 Casting.lua
 UI.lua
 Settings.lua

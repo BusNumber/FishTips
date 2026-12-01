@@ -159,6 +159,19 @@ local rowPool = newPool(function()
     -- itemID the client doesn't know (the demo's fake junk id).
     if s.it.link then pcall(GameTooltip.SetHyperlink, GameTooltip, s.it.link)
     elseif s.it.itemID then pcall(GameTooltip.SetItemByID, GameTooltip, s.it.itemID) end
+    -- A scoring fish adds its Anglin' Score, catch rank and this session's gain. The
+    -- rank is drawn in its own color, the item-quality color of the same number.
+    local lines = s.it.itemID and ns.ScoreTooltipLines and ns.ScoreTooltipLines(s.it.itemID)
+    if lines then
+      GameTooltip:AddLine(" ")
+      for i = 1, #lines do
+        local line = lines[i]
+        local c = line.rank and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[line.rank]
+        GameTooltip:AddDoubleLine(line.left, line.right, 1, 0.82, 0,
+          c and c.r or 1, c and c.g or 1, c and c.b or 1)
+      end
+      GameTooltip:Show()  -- re-fit the tooltip around the added lines
+    end
   end)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
   r:SetScript("OnClick", function(s)
@@ -421,7 +434,7 @@ end
 -- bar beneath, count on the right. Hover tooltip / shift-click linking / drag and wheel
 -- forwarding live on the pooled Button (rowPool above), keyed off row.it.
 -- ---------------------------------------------------------------------------
-local function renderRow(body, p, it, y, maxCount, total, priced, icons)
+local function renderRow(body, p, it, y, maxCount, total, priced, icons, scoreW, withGain)
   local row = bodyRow(body)
   row:SetPoint("TOPLEFT", PAD, y); row:SetSize(INNER, 28)
   row.it = it
@@ -453,12 +466,31 @@ local function renderRow(body, p, it, y, maxCount, total, priced, icons)
   else
     name:SetText(it.name)
   end
-  local trackW = INNER - 90 - indent
+  -- scoreW is the room kept right of the bar for catch ranks: 0 for a list with no
+  -- scored fish, which leaves the bar at its full width.
+  local trackW = INNER - 90 - indent - scoreW
   local track = bodyTex(row, { 1, 1, 1, 0.07 }, "ARTWORK")
   track:SetPoint("TOPLEFT", indent, -19); track:SetSize(trackW, 3)
   local frac = maxCount > 0 and (it.count / maxCount) or 0
   local fill = bodyTex(row, { p.accent[1], p.accent[2], p.accent[3], 0.55 }, "OVERLAY")
   fill:SetPoint("TOPLEFT", track, "TOPLEFT"); fill:SetSize(math.max(2, trackW * frac), 3)
+  -- Catch rank and Anglin' Score on the bar line, in the rank's own color (the
+  -- item-quality color of the same number). The name line above is left alone, so names
+  -- and prices keep their room. A fish whose score rose this session gets an up arrow.
+  local sc = scoreW > 0 and ns.GetFishScore(it.itemID, withGain)
+  if sc then
+    local rank = bodyFS(row, 10, { qcolor(sc.rank) })
+    rank:SetPoint("TOPRIGHT", -84, -15); rank:SetJustifyH("RIGHT"); rank:SetWordWrap(false)
+    rank:SetText(ns.ScoreLabel(sc))
+    -- A long rank word in another language truncates instead of running over the bar.
+    local maxW = scoreW - 8 - (sc.gain and 12 or 0)
+    if rank:GetStringWidth() > maxW then rank:SetWidth(maxW) end
+    if sc.gain then
+      local up = bodyTex(row, { 1, 1, 1, 1 }, "ARTWORK")
+      up:SetAtlas("bags-greenarrow"); up:SetSize(9, 9)
+      up:SetPoint("RIGHT", rank, "LEFT", -3, 0)
+    end
+  end
   -- count, then its share of the location's catches in gray parentheses
   local share = (total and total > 0) and math.floor(it.count / total * 100 + 0.5) or 0
   local pct = bodyFS(row, 12, p.textSecondary)
@@ -469,6 +501,9 @@ local function renderRow(body, p, it, y, maxCount, total, priced, icons)
 end
 
 local MAX_LIST_ROWS = 6
+-- Room right of a row's bar for its catch rank and score ("Minnow 75.4", an up arrow).
+-- Fixed, so the bars don't change length as fish rank up or the list scrolls.
+local SCORE_W = 92
 
 local function renderItems(body, p, data, y)
   local items = data.items
@@ -502,9 +537,18 @@ local function renderItems(body, p, data, y)
     total = total + c
     if c > maxCount then maxCount = c end
   end
+  -- Catch ranks show only on evidence: room is made when some fish in the list has a
+  -- score to show, and then for every row (judged on the whole list, like the bar
+  -- scale), so the bars stay comparable.
+  local scoreW = 0
+  if ns.HasFishScore then
+    for i = 1, #items do
+      if ns.HasFishScore(items[i].itemID) then scoreW = SCORE_W; break end
+    end
+  end
   local shown = math.min(#items, MAX_LIST_ROWS)
   for i = off + 1, off + shown do
-    y = renderRow(body, p, items[i], y, maxCount, total, priced, icons)
+    y = renderRow(body, p, items[i], y, maxCount, total, priced, icons, scoreW, data.mode == "session")
   end
   if maxOffset > 0 then
     -- Live indicator in the old "+N more" slot: pages down until the end, then jumps back.
@@ -532,6 +576,32 @@ local function locText(loc)
     return loc.zone .. "  -  " .. loc.subZone
   end
   return loc.zone
+end
+
+-- The Warband's Anglin' Score against its goal: label, progress bar, "2,143.6 / 2,500".
+-- Both layouts draw it just above the footer whenever there is a total to show, whatever
+-- the list holds: it is the Warband's number, not the list's, so it is there from the
+-- first paint of an empty session. The seam answers nothing for a Warband with no score,
+-- which keeps the line away from players it means nothing to. Returns the next y.
+local function renderScoreLine(body, p, y)
+  local t = ns.GetScoreTotal and ns.GetScoreTotal()
+  if not t then return y end
+  local label = bodyFS(body, 11, p.textSecondary)
+  label:SetPoint("TOPLEFT", PAD + 8, y - 3); label:SetText(L.SCORE_TITLE)
+  local value = bodyFS(body, 11, p.textPrimary)
+  value:SetPoint("TOPRIGHT", body, "TOPLEFT", PAD + INNER - 8, y - 3); value:SetJustifyH("RIGHT")
+  value:SetText(ns.ScoreTotalText(t))
+  -- The bar takes whatever is left between the two texts.
+  local labelW = label:GetStringWidth()
+  local trackW = INNER - 16 - labelW - value:GetStringWidth() - 20
+  if trackW >= 20 then
+    local track = bodyTex(body, { 1, 1, 1, 0.07 }, "ARTWORK")
+    track:SetPoint("TOPLEFT", PAD + 8 + labelW + 10, y - 7); track:SetSize(trackW, 4)
+    local frac = t.goal > 0 and math.min(1, t.total / t.goal) or 0
+    local fill = bodyTex(body, { p.accent[1], p.accent[2], p.accent[3], 0.8 }, "OVERLAY")
+    fill:SetPoint("TOPLEFT", track, "TOPLEFT"); fill:SetSize(math.max(2, trackW * frac), 4)
+  end
+  return y - 20
 end
 
 -- ---------------------------------------------------------------------------
@@ -572,6 +642,7 @@ local function BuildBody_Classic(body, p, data)
 
   y = renderItems(body, p, data, y)
 
+  y = renderScoreLine(body, p, y)
   local footer = bodyFrame(body)
   footer:SetPoint("TOPLEFT", PAD, y); footer:SetSize(INNER, 24)
   local fbg = bodyTex(footer, { 1, 1, 1, 0.04 }); fbg:SetAllPoints()
@@ -664,6 +735,8 @@ local function BuildBody_Tiles(body, p, data)
       y = y - 18
     end
   end
+
+  y = renderScoreLine(body, p, y)
 
   -- Footer stat bar -- the current view's totals. Session: casts/catches/rate/minutes;
   -- Lifetime: bare casts + catches (no lifetime clock exists, so a rate or minutes
@@ -1212,13 +1285,17 @@ ef:SetScript("OnEvent", function()
   -- ShowWindow, no autoShown/autoSuppressed -- an alert must not fight
   -- close-beats-auto-open or auto-hide.
   ns.RegisterCatchAlert(function(items)
-    if ALERT_SOUND and PlaySound then PlaySound(ALERT_SOUND, "SFX") end
+    -- A payload marked silent (a rank-up, unless its sound is turned on) only prints.
+    if ALERT_SOUND and PlaySound and not items.silent then PlaySound(ALERT_SOUND, "SFX") end
     for i = 1, #items do
       local it = items[i]
       local label = it.link or it.name or ("item:" .. tostring(it.itemID))
-      -- A value-qualified entry carries `value` (stack copper) and the line states it --
-      -- without the number, a white-quality alert would read like a bug.
-      if it.value then
+      -- A rank-up entry (Score.lua) brings its own finished line. A value-qualified entry
+      -- carries `value` (stack copper) and the line states it -- without the number, a
+      -- white-quality alert would read like a bug.
+      if it.rankUp then
+        ns.Say(it.line)
+      elseif it.value then
         if (it.count or 1) > 1 then
           ns.Say(L.ALERT_CATCH_COUNT_VALUE:format(label, it.count, goldStr(it.value)))
         else

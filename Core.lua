@@ -63,6 +63,9 @@ end
 -- entries additionally carry `value` (copper, unit x merged count); subscribers must
 -- tolerate its absence (quality-only entries never set it). The UI subscriber
 -- delivers sound + chat and deliberately never touches window visibility.
+-- Score.lua fires it as well, after the loot window, for catch rank-ups: entries with
+-- `rankUp` and a finished chat `line`, and `silent` set on the array itself when the
+-- lines are to be printed without the sound.
 local catchAlerters = {}
 
 function ns.RegisterCatchAlert(fn)
@@ -115,7 +118,7 @@ end
 -- lazily at the next cast (never by a timer or zone event), so a finished session
 -- stays readable on screen until fishing actually resumes.
 -- ---------------------------------------------------------------------------
-local realSession = {}  -- [charKey] = { casts, zones, activeTime, lastCastAt, lastCastEpoch, lastCastZone }
+local realSession = {}  -- [charKey] = { casts, zones, activeTime, lastCastAt, lastCastEpoch, lastCastZone, scoreGain }
 
 -- The per-gap cap on counted session time (seconds); also the auto-hide delay.
 local function pauseGraceSecs()
@@ -848,6 +851,22 @@ function ns.ResetSession()
   ns.FireRefresh()
 end
 
+-- How much each fish's Anglin' Score rose this session (Score.lua notices the rises).
+-- Kept in the session bucket, so the marker survives /reload and ends with the session.
+function ns.NoteScoreGain(itemID, gain)
+  local key = ns.CharKey()
+  if not key then return end
+  local sess = sessionOf(key)
+  sess.scoreGain = sess.scoreGain or {}
+  sess.scoreGain[itemID] = (sess.scoreGain[itemID] or 0) + gain
+end
+
+function ns.GetScoreGain(itemID)
+  local key = ns.CharKey()
+  local sess = key and realSession[key]
+  return sess and sess.scoreGain and sess.scoreGain[itemID] or nil
+end
+
 -- Internal recorder: writes the catch, fires nothing. The loot handler batches many of
 -- these into ONE refresh per loot window; the public seam below keeps the old behavior.
 -- Returns true when the catch was actually recorded.
@@ -936,6 +955,9 @@ local function processLoot(nativeAutoLoot)
       local itemID = C_Item.GetItemInfoInstant(link)
       if itemID and recordCatchNoRefresh(itemID, quantity or 1, name, quality, link) then
         recorded = recorded + 1
+        -- Read before the slot is looted, so the journal still holds the fish's score
+        -- from before this catch.
+        if ns.NoteScoreCatch then ns.NoteScoreCatch(itemID, name, link, quality) end
         local unit
         if valueOn then
           unit = priceCache[itemID]
@@ -992,6 +1014,14 @@ local function restoreSession(key)
   snap.activeTime = type(snap.activeTime) == "number" and snap.activeTime or 0
   if type(snap.lastCastEpoch) ~= "number" then snap.lastCastEpoch = nil end
   if type(snap.lastCastZone) ~= "string" then snap.lastCastZone = nil end
+  -- Score gains: numbers keyed by item ID, or they are dropped.
+  if type(snap.scoreGain) ~= "table" then
+    snap.scoreGain = nil
+  else
+    for itemID, gain in pairs(snap.scoreGain) do
+      if type(itemID) ~= "number" or type(gain) ~= "number" then snap.scoreGain[itemID] = nil end
+    end
+  end
   snap.lastCastAt = nil
   local gap
   if snap.lastCastEpoch and time then gap = time() - snap.lastCastEpoch end

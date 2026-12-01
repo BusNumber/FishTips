@@ -20,6 +20,8 @@ local function resetState()
   M.mapID = 1500
   M.isFishingLoot = false
   M.spellNames = { [7620] = "Fishing", [131474] = "Fishing", [131476] = "Fishing" }
+  M.spellDescriptions = {} -- C_Spell.GetSpellDescription text by spell ID; absent reads as not loaded ("")
+  M.spellRequests = {}     -- every spell ID passed to C_Spell.RequestLoadSpellData, in order
   M.lootSlots = {}
   M.lootLinkToItem = {}
   M.lootSlotCalls = 0     -- number of LootSlot() calls since install/setLoot
@@ -193,10 +195,16 @@ function M.install()
   -- Models the 12.1.5 / 12.1.7 client: the spell name comes from C_Spell alone. The legacy
   -- global GetSpellInfo went with the 11.x deprecation shims, so it is nil here exactly as
   -- in-game -- the suite must prove the resolver never falls back to it.
+  -- A description the client hasn't loaded reads as "" (never nil for a real spell), and
+  -- asking for a load is only recorded: a test changes M.spellDescriptions and fires
+  -- SPELL_TEXT_UPDATE itself when it wants the text to arrive.
   _G.C_Spell = {
     GetSpellName = function(id) return M.spellNames[id] end,
+    GetSpellDescription = function(id) return M.spellDescriptions[id] or "" end,
+    RequestLoadSpellData = function(id) M.spellRequests[#M.spellRequests + 1] = id end,
   }
   _G.GetSpellInfo = nil
+  _G.issecretvalue = nil  -- a test that models secret values installs its own and must not leak it
 
   _G.GetNumLootItems = function() return #M.lootSlots end
   _G.GetLootSlotLink = function(i)

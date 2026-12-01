@@ -5,10 +5,11 @@ worth, live, while you're still standing in the pool.
 ```
 Fish & Tips — this session                  78 casts · 284 catches/hr
   Voidstorm — Oceanic Vortex
-    🐟 Voidscale Eel ......... 23 (32%)
-    🐟 Abyssal Pike .......... 18 (25%)
-    🐟 Stormfin Darter ....... 15 (21%)
+    🐟 Hollow Grouper ........ 23 (32%)   ▲ Pike 81.2
+    🐟 Shimmersiren .......... 18 (25%)   Trophy
+    🐟 Null Voidfish ......... 15 (21%)   Minnow 76.4
     +4 more v
+  Anglin' Score                             2,143.6 / 2,500
   78 casts · 71 catches · 284/hr · 15m      1,234 🪙 (4,936 🪙/hr)
 ```
 
@@ -18,6 +19,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
   to link it in chat, scroll the list with the mouse wheel. Gray junk sinks to the
   bottom of the list, so the fish you care about stay on top. Hide it entirely with one
   toggle; it stays tracked either way.
+- **Anglin' Score and catch ranks.** Chasing Briny? Every ranked fish in your list shows
+  its catch rank and Anglin' Score, with your Warband total toward 2,500 right under the
+  list. No more opening the Fishing Journal after every catch.
 - **Fishing-only auto-loot.** Click the bobber and everything is looted for you. Mobs
   and chests are left alone. Because the addon does the looting itself, your counts
   stay exact; no fish slips past the counter. Turn auto-loot off and it still tracks

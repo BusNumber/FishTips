@@ -24,6 +24,8 @@ local L = ns.NewLocale("enUS")
 
 -- The character between groups of three digits (1,234,567).
 L["THOUSANDS_SEPARATOR"] = ","
+-- The character before the decimals of a score (81.2).
+L["DECIMAL_SEPARATOR"] = "."
 
 -- A count with its noun. _ONE is used for exactly 1, _MANY for every other count.
 L["CASTS_ONE"]    = "%d cast"
@@ -51,6 +53,15 @@ L["LIST_EMPTY"]          = "No catches here yet."
 L["LIST_MORE"]           = "+%d more"
 L["LIST_BACK_TO_TOP"]    = "Back to top"
 L["TAG_NEW"]             = "New!" -- marks a fish caught for the first time ever; keep it short
+
+-- Anglin' Score and catch ranks. "Anglin' Score" and "Catch Rank" are the game's own
+-- names for them: use the wording of the Fishing Journal in your language.
+L["SCORE_TITLE"]        = "Anglin' Score"  -- labels the Warband total, and the score in a fish's tooltip
+L["RANK_TITLE"]         = "Catch Rank"     -- labels the rank in a fish's tooltip
+L["SCORE_RANK_VALUE"]   = "%s %s"          -- beside a fish: its rank (the game's own word), then its score
+L["SCORE_OF"]           = "%s / %s"        -- a score against what it can reach: "81.2 / 100", "2,143.6 / 2,500"
+L["SCORE_SESSION_GAIN"] = "This session"   -- tooltip label: how much the fish's score rose this session
+L["SCORE_GAIN_VALUE"]   = "+%s"            -- that rise
 
 L["ZONES_TITLE"] = "Top zones" -- Lifetime view's chart of the zones with the most catches
 L["ZONES_EMPTY"] = "No zones tracked yet."
@@ -89,6 +100,14 @@ L["ALERT_CATCH_COUNT"]       = "Nice catch: %s x%d"
 L["ALERT_CATCH_VALUE"]       = "Nice catch: %s (~%s)"
 L["ALERT_CATCH_COUNT_VALUE"] = "Nice catch: %s x%d (~%s)"
 
+-- A catch raised a fish's catch rank: the item (a clickable link), its new rank (the
+-- game's own word), and its Anglin' Score.
+L["ALERT_RANK_UP"] = "%s is now %s (%s)"
+
+-- Printed once per login if the Fishing Journal's text for a fish just caught could not be
+-- made sense of. A should-never-happen case (the game's text changed shape), hence the report.
+L["CHAT_SCORE_UNREADABLE"] = "couldn't read a fish's Anglin' Score from the Fishing Journal. This shouldn't happen -- please report it so we can look into it."
+
 -- Printed once per login, the first time the window is closed mid-fishing.
 L["CHAT_AUTO_OPEN_HINT"] = "Stats window hidden -- it won't auto-open again until after your next fishing break. /ft or the minimap addon drawer reopens it anytime."
 
@@ -109,6 +128,8 @@ L["CHAT_SET_ALERTS"]        = "catch alerts %s."
 L["CHAT_SET_ALERT_QUALITY"] = "alert threshold: %s."
 L["CHAT_SET_VALUE_ALERTS"]  = "value alerts %s."
 L["CHAT_SET_ALERT_VALUE"]   = "value alert threshold: %dg."
+L["CHAT_SET_RANK_SOUND"]    = "rank-up sound %s."
+L["CHAT_SET_SCORE"]         = "Anglin' Score %s."
 L["CHAT_SET_JUNK"]          = "junk items %s."
 L["CHAT_SET_JUNK_SORT"]     = "junk sort %s."
 L["CHAT_SET_ICONS"]         = "list icons %s."
@@ -126,6 +147,7 @@ L["KEYBIND_CAST"] = "Cast Fishing" -- the binding's name in the game's Key Bindi
 L["HEADER_CASTING"]  = "Casting"
 L["HEADER_LOOTING"]  = "Looting"
 L["HEADER_ALERTS"]   = "Alerts"
+L["HEADER_SCORE"]    = "Anglin' Score"
 L["HEADER_SESSIONS"] = "Sessions"
 L["HEADER_WINDOW"]   = "Stats window"
 
@@ -166,6 +188,11 @@ L["OPT_VALUE_ALERTS"]      = "Alert on high-value catches"
 L["OPT_VALUE_ALERTS_TIP"]  = "Alert when a single catch's market value meets the threshold below, whatever its quality. Requires the Auctionator addon."
 L["OPT_ALERT_VALUE"]       = "Alert when worth at least"
 L["OPT_ALERT_VALUE_TIP"]   = "Per-fish market value (from Auctionator) that triggers the alert."
+
+L["OPT_SCORE"]             = "Show Anglin' Score"
+L["OPT_SCORE_TIP"]         = "Show each Midnight fish's catch rank and Anglin' Score in the catch list, with your Warband's total below it, and print a chat line when a catch raises a fish to a higher rank. Nothing is shown until your Warband has a score."
+L["OPT_RANK_SOUND"]        = "Play a sound on catch rank-ups"
+L["OPT_RANK_SOUND_TIP"]    = "Also play the alert sound when a catch raises a fish to a higher catch rank."
 
 L["OPT_SESSION_END"]       = "Start a new session"
 L["OPT_SESSION_END_TIP"]   = "When your next cast begins a fresh session. The finished session stays on screen until you fish again."
