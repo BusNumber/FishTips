@@ -63,6 +63,11 @@ it.
   left out, as in the game's own money text.
 - **A fishing pole has to be equipped to cast.** That is the game's rule, and the game
   says so when a cast fails for it. The addon doesn't equip one.
+- **Fishing is one skill, capped by training.** Retail keeps a Fishing skill for each
+  expansion, and the window shows the current one's. Forever has a single skill whose
+  cap is the tier trained so far (75 at first), in a range that ends at 300. So the
+  skill counts as maxed there at the end of the range, not at the cap: at 75 of 75 a
+  trainer raises it, and the line stays (see [Fishing skill](#fishing-skill)).
 
 Considered and rejected:
 
@@ -405,6 +410,51 @@ Decisions:
 - If the journal's text for a fish just caught can't be made sense of, one chat line per
   login asks for a report. An empty score is not that case.
 
+### Fishing skill
+
+The window shows the logged-in character's Fishing skill on a second line of the
+location box: the skill's name, the rank, the bonus from lures and gear, and the cap, in
+the form the game's own windows use (`Midnight Fishing 285 (+8) / 300`). `fishingSkill`
+picks when: **Until maxed** (the default), **Always** or **Disabled**.
+
+Decisions:
+
+- **It sits with the location, not with the totals.** The location box is the one part
+  of the window that means "you, here, now". Everything below it follows the view and
+  the character selector; the skill follows neither. It is also a condition of the
+  fishing, like the place, where the bottom of the window holds the results.
+- **The box is the same in both views,** so switching between Session and Lifetime
+  moves nothing.
+- **Text, not a bar.** The part that changes from minute to minute is the bonus, which
+  a bar can't show. And where the cap is a training tier, a bar would fill up and then
+  fall back after a trainer visit.
+- **The name is the game's own.** It needs no translation, and it says which skill this
+  is. That matters on Retail, where the line is the current expansion's and older
+  waters use another (see [Considered and deferred](#considered-and-deferred)).
+- **Only a bonus is drawn,** in the game's green. A modifier of zero or below shows
+  nothing.
+- **Until maxed is the default.** The two halves of the line age differently: at the end
+  of the range the rank has nothing more to say, while the bonus still matters to a
+  player who fishes with lures. So a maxed player's window looks as it does without the
+  feature, a leveling player gets the line without opening the options, and a lure user
+  picks **Always**. What "maxed" means differs between the games; see
+  [Game versions](#game-versions).
+- **Reaching the top doesn't take the line away.** A session in which the skill rose
+  keeps the line to its end, so the last point is seen landing. The next session starts
+  without it.
+- **Shown only on evidence.** A character who hasn't learned the skill, or whose skill
+  can't be read, gets no line and the one-line box.
+- **The session's gain is a quiet marker:** the rows' up arrow and the number of points,
+  at the right of the line, in the Session view only. The game already prints a chat
+  line for every point.
+- **A point counts only after a cast.** Points come from catches, so the first read of a
+  login is a baseline and never a gain, and so is a rank that settles late at login. A
+  point noticed with no live session is dropped: a session starts with a cast, not
+  with a skill change.
+- **Disabled means off.** Nothing is asked of the client, no event is listened to, and
+  nothing is added to the session.
+- **The compact strip doesn't show it.** The strip holds the session's results.
+
 ## Architecture
 
 The Lua files share one private table through the `local addonName, ns = ...` vararg and
@@ -416,6 +466,7 @@ load in this order:
 | `Locales/enUS.lua` | The base locale. It defines every string key, in English. Translations load right after it. |
 | `Core.lua` | The data layer: saved data, fishing detection, the loot reader and auto-loot, zone resolution, the catch store, session rules, the Warband rollup and the pricing seams. |
 | `Score.lua` | The data layer's Anglin' Score reader: the table of scoring fish, the Fishing Journal text parser, the watch on fish just caught, and the score seams. |
+| `Skill.lua` | The data layer's Fishing skill reader: the skill's rank, bonus and cap, the points a session gained, and the skill seams. |
 | `Casting.lua` | The cast triggers. |
 | `UI.lua` | Presentation: the stats window, the compact strip, the addon-compartment handlers, the minimap button and a small theme engine. |
 | `Settings.lua` | Setting defaults and sanitizing, the options panel, the slash commands. |
@@ -445,6 +496,7 @@ function in `Core.lua`.
 | `ns.PricingActive()`, `ns.GetItemPrice(id)`, `ns.GetSessionValue()`, `ns.GetSessionValueRate()` | The price overlay's data, in copper, or nil when unavailable. |
 | `ns.MoneyParts(copper)` | A copper amount as the gold, silver and copper to show, zero denominations left out. |
 | `ns.HasFishScore(id)`, `ns.GetFishScore(id, withGain)`, `ns.GetScoreTotal()`, `ns.ScoreTooltipLines(id)` | A fish's Anglin' Score, catch rank and session gain, the Warband total with its goal, and a row's tooltip lines. Nothing for a fish without a score, or with the setting off. |
+| `ns.GetSkillLine(withGain)`, `ns.SkillLineText(sk)` | The logged-in character's Fishing skill with the session's gain, and the line's text. Nothing when the setting hides the line or there is no skill to read. |
 
 The write path feeds the same store: `ns.RecordCast()` (which also judges the session
 boundary), `ns.RecordCatch(...)` and `ns.ResetSession()`.
@@ -467,9 +519,12 @@ Contracts worth knowing:
 - Catch rows carry no score fields. The window asks the score seams per row, as it does
   for prices, and the wording of everything it then shows (the row label, the tooltip
   lines, the rank-up chat line) is composed in `Score.lua`, where the suite can check it.
+- The skill line works the same way: `Skill.lua` decides whether there is a line to
+  show and words it, and the window only places it.
 - Which game is running is decided once, in `Core.lua`, and never leaves that file. The
-  other files read what the game has: `ns.HAS_ANGLIN_SCORE`, and `ns.PRICE_DETAIL` for
-  how fine a price is shown.
+  other files read what the game has: `ns.HAS_ANGLIN_SCORE`, `ns.PRICE_DETAIL` for how
+  fine a price is shown, and `ns.FISHING_SKILL_LINE` with `ns.FISHING_SKILL_TOP` for
+  which skill line is Fishing and where it ends.
 
 ### Rendering
 
@@ -581,7 +636,7 @@ FishTipsDB = {
       },
       session = { ... },              -- disposable live-session snapshot (see below):
                                       -- casts/zones like lifetime, plus activeTime,
-                                      -- lastCastEpoch, lastCastZone, scoreGain
+                                      -- lastCastEpoch, lastCastZone, scoreGain, skillGain
     },
   },
 }
@@ -608,8 +663,9 @@ FishTipsDB = {
 - **`session`** is the same table the live session uses in memory, linked into the DB by
   reference, so it serializes at logout or reload with no save step. It has `casts` and
   `zones` like `lifetime`, plus `activeTime` (counted seconds), `lastCastEpoch` (the
-  only timestamp that crosses a reload), `lastCastZone`, and `scoreGain` (how many
-  Anglin' Score points each fish gained this session, by item ID). It is disposable: restore
+  only timestamp that crosses a reload), `lastCastZone`, `scoreGain` (how many
+  Anglin' Score points each fish gained this session, by item ID) and `skillGain` (how
+  many Fishing skill points the session gained). It is disposable: restore
   sanitizes the shape and discards anything malformed, and a future shape change may
   simply drop old snapshots. Only the current character's snapshot is loaded, so the
   Warband session view sees exactly one live session. It is restored the first time the
@@ -727,8 +783,27 @@ That resolves the spell the same way a `/cast Fishing` macro does.
   early lookup can't leave a non-English client stuck with the English name.
 - The channel start counts a cast, judges the session boundary and fires the
   fishing-start notifier.
-- Fishing skill is awkward to read (`GetProfessions`, `GetProfessionInfo`; the fishing
-  journal panel API is effectively blocked), which is why there is no skill display.
+
+### Skill lines
+
+`C_SkillInfo.GetSkillLineInfoByID(id)` returns one skill line: its `name`, `rank`,
+`modifier` (the bonus on top of the rank) and `maxRank`, or nil for a line that doesn't
+exist. Both games have the call.
+
+- **Retail keeps a Fishing line per expansion** under a parent line, 356. Midnight
+  Fishing is 2911, and it reports what the game's own profession window shows.
+- **The parent is not a shortcut.** On Retail line 356 reports the current expansion's
+  rank with a cap of 75 and no bonus, so it is never read there.
+- **Forever's Fishing is line 356.** Its `maxRank` is the tier trained so far. Its data
+  also has a child line, 2943, that reports the same numbers.
+- **The line's ID and Forever's top rank are content data,** two numbers the client
+  doesn't supply: a new Retail expansion brings a new line.
+- **`SKILL_LINES_CHANGED` carries nothing.** It says that some skill line moved, not
+  which, so it is answered with one read and a repaint only if the Fishing line
+  changed. The skill is also read at every cast and at every repaint, so the line never
+  depends on the event alone, and a point is counted once whichever read notices it.
+- **The read at a cast comes before the cast is recorded.** A session can end at that
+  moment, and a point from its last catch belongs to it.
 
 ### Loot events
 
@@ -844,8 +919,9 @@ Warband-wide "player data elements" and has no function that reads one.
 - **The list of entries can't be found at runtime.** The profession API only knows the
   journal's entries once the player has opened the journal, and an addon can't open it.
   `Score.lua` therefore ships a table of item ID to journal spell ID for the 28 scoring
-  fish, the addon's only content data. It is derived from the game's own data files (an
-  entry is named after its fish), and a fish missing from it simply shows no rank.
+  fish, the addon's one table of content data. It is derived from the game's own data
+  files (an entry is named after its fish), and a fish missing from it simply shows no
+  rank.
 
 What doesn't exist, and why the feature has the shape it has:
 
@@ -896,11 +972,15 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   needs no cursor pickup, so a per-click "discard grays" control is conceivable.
 - **Splash or bite detection.** Not possible through a clean API. Listed only to record
   that it was considered and rejected.
-- **Fishing-skill display.** The API is awkward (see
-  [Fishing detection](#fishing-detection)). `C_SkillInfo.GetSkillLineInfo` and
-  `GetSkillLineInfoByID` may be a simpler route; whether they return Fishing on Retail
-  is an open question. Forever has them too, and is where the display would matter
-  most: skill runs from 1 to 300 there and decides what a water gives up.
+- **The skill for older expansions' waters.** On Retail the window shows the current
+  expansion's Fishing skill, and water from an older expansion uses that expansion's
+  own (see [Skill lines](#skill-lines)). Showing the one that applies where the player
+  stands needs a way to tell which that is, from the zone or from the line a catch
+  raises.
+- **A trainer reminder in Forever.** At a training cap the rank stops rising until a
+  trainer raises the cap. The window shows `75 / 75` and says nothing more.
+- **The skill a water needs.** No API gives it, and the client's area data has no
+  fishing column. The game states it only in the error a cast fails with.
 - **Legacy data importer.** Reading an older catch-tracker's saved data was cut from the
   first release: those trackers are largely unmaintained and their users have moved on.
 - **Lures, gear and sound.** Auto-applying the best lure (as a prompt, never silently),

@@ -18,6 +18,7 @@ Locales\enUS.lua
 # Translations go here, one line each: Locales\<code>.lua
 Core.lua
 Score.lua
+Skill.lua
 Casting.lua
 UI.lua
 Settings.lua

@@ -657,8 +657,10 @@ local function assertNear(got, want, msg)
   end
 end
 
--- The score reader's own frame (Core's is the first one created).
+-- The score reader's own frame (Core's is the first one created), and the skill
+-- reader's after it.
 local function scoreFrame(S) return S.frames[2] end
+local function skillFrame(S) return S.frames[3] end
 
 test("elapsed_zero_before_first_cast_and_caps_gaps", function()
   local ns, S = loadAddon({})
@@ -1499,6 +1501,10 @@ test("english_slash_output_exact", function()
   expect("junksort", "junksort: on | off  (currently off)")
   expect("icons off", "list icons off.")
   expect("icons", "icons: on | off  (currently off)")
+  expect("skill", "skill: untilmaxed | always | off  (currently untilmaxed)")
+  expect("skill always", "fishing skill: always.")
+  expect("skill", "skill: untilmaxed | always | off  (currently always)")
+  expect("skill on", "skill: untilmaxed | always | off  (currently always)")
   expect("auc off", "auctionator prices off.")
   expect("auc", "auc: on | off  (currently off)")
   expect("theme classic", "theme set to classic.")
@@ -1506,7 +1512,7 @@ test("english_slash_output_exact", function()
   expect("bogus", "commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  "
     .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
     .. "alerts value on|off|<gold>  |  alerts rank on|off  |  score on|off  |  junk on|off  |  "
-    .. "junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off")
+    .. "junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  auc on|off  |  demo on|off")
 end)
 
 test("options_panel_registers_cleanly", function()
@@ -1514,7 +1520,7 @@ test("options_panel_registers_cleanly", function()
   local panel = S.panel
   assertTrue(panel.registered, "the category was registered")
   assertEq(panel.categoryName, "Fish & Tips", "the brand names the category")
-  assertEq(#panel.controls, 20, "every option is registered")
+  assertEq(#panel.controls, 21, "every option is registered")
   for _, c in ipairs(panel.controls) do
     assertTrue(type(c.name) == "string" and c.name ~= "", c.key .. " has a label")
     assertTrue(type(c.tooltip) == "string" and c.tooltip ~= "", c.key .. " has a tooltip")
@@ -1868,6 +1874,7 @@ test("locale_translation_reaches_every_displayed_string", function()
   reply("junk off", "off")
   reply("junksort off", "off")
   reply("icons off", "off")
+  reply("skill always", "always")
   reply("auc off", "off")
   reply("theme classic", "classic")
 
@@ -1925,6 +1932,13 @@ test("locale_translation_reaches_every_displayed_string", function()
   assertEq(S4.printed[#S4.printed], PREFIX .. P.CHAT_SCORE_UNREADABLE)
   assertNoEnglish(S4.printed[#S4.printed], "unreadable-journal line")
 
+  -- ---- the Fishing skill line, without and with a bonus. The line's name is the
+  -- game's own text.
+  S4.skillLines[ns4.FISHING_SKILL_LINE] = { name = "Angeln", rank = 285, modifier = 0, maxRank = 300 }
+  assertNoEnglish(ns4.SkillLineText(ns4.GetSkillLine()), "the skill line", "Angeln")
+  S4.skillLines[ns4.FISHING_SKILL_LINE].modifier = 8
+  assertNoEnglish(ns4.SkillLineText(ns4.GetSkillLine()), "the skill line with a bonus", "Angeln")
+
   -- ---- the one string only WoW: Forever shows: its name for the all-characters scope
   local ns5 = loadAddon({ locale = hook, setup = function(st)
     st.forever()
@@ -1937,7 +1951,7 @@ test("locale_translation_reaches_every_displayed_string", function()
   -- string this test cannot vouch for. (UI.lua and Casting.lua can't load here; their
   -- keys are covered by locale_keys_defined_and_used only.)
   local scan = localeTools.scanKeys(root)
-  for _, file in ipairs({ "Locale.lua", "Core.lua", "Score.lua", "Settings.lua" }) do
+  for _, file in ipairs({ "Locale.lua", "Core.lua", "Score.lua", "Skill.lua", "Settings.lua" }) do
     for _, key in ipairs(sortedKeys(scan.byFile[file])) do
       assertTrue(used[key], file .. " reads L." .. key .. ", which this test never displays: extend it")
     end
@@ -2115,6 +2129,7 @@ local DEFAULT_SETTINGS = {
   anglinScore = true, rankSound = false,
   sessionEnd = "idle", sessionIdleMinutes = 30, sessionPause = true, sessionGraceMinutes = 5,
   autoHide = true, includeJunk = true, sortJunkLast = true, listIcons = true,
+  fishingSkill = "untilmaxed",
   auctionatorPrices = true, priceDetail = "gold", autoOpen = "full", demo = false,
   uiShown = false, uiCollapsed = false,
 }
@@ -2224,6 +2239,18 @@ test("fishing_start_fires_for_a_fishing_channel_only", function()
   cast(S)
   assertEq(starts, 1, "the player's fishing channel does")
   assertEq(ns.GetTotals(key, "session").casts, 1)
+end)
+
+-- The order a cast is handled in: it is counted, and the session boundary judged, before
+-- any fishing-start subscriber runs.
+test("cast_is_counted_before_fishing_start_subscribers_run", function()
+  local ns, S = loadAddon({})
+  local key = ns.CharKey()
+  local seen = {}
+  ns.RegisterFishingStart(function() seen[#seen + 1] = ns.GetTotals(key, "session").casts end)
+  cast(S)
+  cast(S)
+  assertSame(seen, { 1, 2 }, "each call sees its own cast already counted")
 end)
 
 test("failed_loot_gate_does_not_use_up_the_window", function()
@@ -2453,7 +2480,7 @@ end)
 
 test("scores_load_lazily_at_the_first_cast", function()
   local ns, S = loadAddon({})
-  assertEq(#S.frames, 2, "Core's frame and the score reader's")
+  assertEq(#S.frames, 3, "Core's frame, the score reader's and the skill reader's")
   assertSame(scoreFrame(S).events, {}, "nothing is listened to before it is needed")
   assertEq(#S.spellRequests, 0, "and the client is asked for nothing")
   setFish(ns, S, LYNXFISH, "81.2", 3)
@@ -3022,19 +3049,25 @@ test("forever_detection_follows_project_id", function()
   local ns = loadAddon({})
   assertEq(ns.HAS_ANGLIN_SCORE, true)
   assertEq(ns.PRICE_DETAIL, "gold")
+  assertEq(ns.FISHING_SKILL_LINE, 2911, "Midnight Fishing, never the parent line")
+  assertEq(ns.FISHING_SKILL_TOP, nil, "the line's own cap is where the skill ends")
   -- ...and so does Retail's own ID, with or without Forever's constant defined.
   ns = loadAddon({ setup = function() _G.WOW_PROJECT_ID = 1 end })
   assertEq(ns.HAS_ANGLIN_SCORE, true)
   ns = loadAddon({ setup = function() _G.WOW_PROJECT_ID, _G.WOW_PROJECT_CAMELOT = 1, 18 end })
   assertEq(ns.HAS_ANGLIN_SCORE, true)
   assertEq(ns.PRICE_DETAIL, "gold")
+  assertEq(ns.FISHING_SKILL_LINE, 2911)
 
   ns = loadForever({})
   assertEq(ns.HAS_ANGLIN_SCORE, false)
   assertEq(ns.PRICE_DETAIL, "all")
+  assertEq(ns.FISHING_SKILL_LINE, 356, "that game's one Fishing line")
+  assertEq(ns.FISHING_SKILL_TOP, 300, "its cap is a training tier, so the end is stated")
   -- The constant renamed away: the numeric fallback still recognizes the game.
   ns = loadForever({ setup = function() _G.WOW_PROJECT_CAMELOT = nil end })
   assertEq(ns.HAS_ANGLIN_SCORE, false)
+  assertEq(ns.FISHING_SKILL_LINE, 356)
 
   -- A Forever world never leaks into the next one.
   ns = loadAddon({})
@@ -3323,7 +3356,7 @@ test("forever_slash_offers_no_score_commands", function()
   local USAGE = "commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  "
     .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
     .. "alerts value on|off|<gold>  |  junk on|off  |  "
-    .. "junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off"
+    .. "junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  auc on|off  |  demo on|off"
   local ALERTS = "alerts: on | off | rare | epic | value ...  (currently on, rare; value off, 100g)"
   expect("bogus", USAGE)
   -- The score words are not commands there: each gets the usage line, which lists neither.
@@ -3346,9 +3379,10 @@ test("forever_options_panel_has_no_score_controls", function()
   local ns, S = loadForever({ setup = function(st) st.installSettingsPanel() end })
   local panel = S.panel
   assertTrue(panel.registered, "the category was registered")
-  assertEq(#panel.controls, 18, "every option but the two score ones")
+  assertEq(#panel.controls, 19, "every option but the two score ones")
   assertEq(panel.byKey.anglinScore, nil)
   assertEq(panel.byKey.rankSound, nil)
+  assertEq(panel.byKey.fishingSkill.kind, "dropdown", "the skill line is offered in both games")
   assertEq(panel.callbacks["FishTips_anglinScore"], nil, "no callback for a control that isn't there")
   for _, h in ipairs(panel.headers) do
     assertTrue(h ~= ns.L.HEADER_SCORE, "no Anglin' Score section")
@@ -3491,6 +3525,588 @@ test("forever_stored_data_after_an_outing_is_exactly_this", function()
       lastCastAt = 1000, lastCastEpoch = 1720000000, lastCastZone = "Zone1",
     },
   } }, "saved characters")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Fishing skill: the session's gain (Core.lua)
+-- ---------------------------------------------------------------------------
+
+test("a_skill_gain_needs_a_live_session", function()
+  local ns, S = loadAddon({})
+  local key = ns.CharKey()
+  assertEq(ns.NoteSkillGain(1), false, "no session yet: the point is dropped")
+  assertEq(ns.GetSkillGain(), nil)
+  assertEq(next(_G.FishTipsDB.chars), nil, "and no session was started for it")
+  cast(S)
+  assertEq(_G.FishTipsDB.chars[key].session.skillGain, nil, "absent until there is a point")
+  assertEq(ns.NoteSkillGain(1), true)
+  assertEq(ns.NoteSkillGain(2), true)
+  assertEq(ns.GetSkillGain(), 3)
+  assertEq(_G.FishTipsDB.chars[key].session.skillGain, 3, "kept in the session snapshot")
+  ns.ResetSession()
+  assertEq(ns.GetSkillGain(), nil, "it ends with the session")
+  assertEq(ns.NoteSkillGain(1), false)
+  assertEq(_G.FishTipsDB.chars[key].session, nil)
+end)
+
+test("restore_drops_a_malformed_skill_gain", function()
+  local function restored(skillGain)
+    local ns = loadAddon({ db = { version = 1, chars = {
+      ["Tester-TestRealm"] = { session = { zones = {}, skillGain = skillGain } },
+    } } })
+    return _G.FishTipsDB.chars["Tester-TestRealm"].session.skillGain, ns.GetSkillGain()
+  end
+  for _, bad in ipairs({ "x", 0, -1, {}, true }) do
+    local saved, live = restored(bad)
+    assertEq(saved, nil, "a skill gain of " .. tostring(bad))
+    assertEq(live, nil)
+  end
+  local saved, live = restored(3)
+  assertEq(saved, 3, "a number of points is kept")
+  assertEq(live, 3, "and is the restored session's gain")
+end)
+
+test("forever_a_skill_gain_files_nothing_under_a_guess", function()
+  -- No surname yet: the key is a first-name guess, which only a cast may settle.
+  local ns, S = loadForever({ setup = function(st) st.surname = nil end })
+  assertEq(ns.NoteSkillGain(1), false)
+  assertEq(next(_G.FishTipsDB.chars), nil, "a dropped point writes nothing")
+  S.surname = "Surname"
+  castForever(S)
+  assertEq(ns.NoteSkillGain(2), true)
+  assertSame(_G.FishTipsDB.chars[FOREVER_OWN].session.skillGain, 2, "the gain is the full-name session's")
+  assertEq(_G.FishTipsDB.chars.Tester, nil)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Fishing skill: the setting (Settings.lua)
+-- ---------------------------------------------------------------------------
+
+test("fishing_skill_setting_sanitized", function()
+  for _, stored in ipairs({ "garbage", true, 5 }) do
+    local ns = loadAddon({ db = { version = 1, chars = {}, settings = { fishingSkill = stored } } })
+    assertEq(ns.GetSettings().fishingSkill, "untilmaxed", "a stored " .. tostring(stored) .. " falls back to the default")
+  end
+  for _, stored in ipairs({ "untilmaxed", "always", "off" }) do
+    local ns = loadAddon({ db = { version = 1, chars = {}, settings = { fishingSkill = stored } } })
+    assertEq(ns.GetSettings().fishingSkill, stored, "a stored choice survives")
+  end
+end)
+
+test("forever_slash_sets_the_skill_line", function()
+  local ns, S = loadForever({})
+  assertEq(slash(S, "skill off"), PREFIX .. "fishing skill: off.")
+  assertEq(ns.GetSettings().fishingSkill, "off")
+  assertEq(slash(S, "skill"), PREFIX .. "skill: untilmaxed | always | off  (currently off)")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Fishing skill: the reader (Skill.lua). The game's Fishing skill line as C_SkillInfo
+-- reports it: Midnight Fishing (2911) on Retail, Fishing (356) in WoW: Forever.
+-- ---------------------------------------------------------------------------
+local MIDNIGHT_FISHING, CLASSIC_FISHING = 2911, 356
+
+-- What the client now says about a skill line.
+local function setSkill(S, id, name, rank, modifier, maxRank)
+  S.skillLines[id] = { skillID = id, name = name, rank = rank, modifier = modifier or 0, maxRank = maxRank }
+end
+
+-- A world whose character has the skill line `id` at rank/cap, set before the addon
+-- loads. `load` is loadAddon or loadForever.
+local function loadWithSkill(load, id, name, rank, modifier, cap, opts)
+  local o = {}
+  for k, v in pairs(opts or {}) do o[k] = v end
+  local setup = o.setup
+  o.setup = function(st)
+    setSkill(st, id, name, rank, modifier, cap)
+    if setup then setup(st) end
+  end
+  return load(o)
+end
+
+-- A Retail character with Midnight Fishing at rank/300.
+local function loadSkilled(rank, modifier, opts)
+  return loadWithSkill(loadAddon, MIDNIGHT_FISHING, "Midnight Fishing", rank, modifier, 300, opts)
+end
+
+-- The client announces that some skill line changed (it never says which).
+local function skillChanged(S) S.fire("SKILL_LINES_CHANGED") end
+
+-- The line moved to a new rank, and the client said so.
+local function skillUp(S, id, rank)
+  S.skillLines[id].rank = rank
+  skillChanged(S)
+end
+
+test("skill_line_reads_the_expansion_line", function()
+  local ns, S = loadSkilled(285, 8)
+  setSkill(S, CLASSIC_FISHING, "Fishing", 285, 0, 75)  -- the parent line: right rank, wrong cap, no bonus
+  local sk = ns.GetSkillLine()
+  assertSame(sk, { name = "Midnight Fishing", rank = 285, bonus = 8, cap = 300 }, "the skill line")
+  assertEq(ns.SkillLineText(sk), "Midnight Fishing 285 |cff19ff19(+8)|r / 300")
+  cast(S)
+  skillChanged(S)
+  assertEq(#S.skillRequests, 3, "one read for the ask, the cast and the event")
+  for _, id in ipairs(S.skillRequests) do assertEq(id, MIDNIGHT_FISHING, "only its own line is ever asked for") end
+end)
+
+test("skill_line_text_formats", function()
+  local ns, S = loadSkilled(7, 0)
+  assertEq(ns.SkillLineText(ns.GetSkillLine()), "Midnight Fishing 7 / 300", "no bonus, no parentheses")
+  S.skillLines[MIDNIGHT_FISHING].modifier = -5
+  assertEq(ns.GetSkillLine().bonus, nil, "only a bonus above zero is one")
+  assertEq(ns.SkillLineText(ns.GetSkillLine()), "Midnight Fishing 7 / 300")
+  S.skillLines[MIDNIGHT_FISHING].modifier = 101
+  assertEq(ns.SkillLineText(ns.GetSkillLine()), "Midnight Fishing 7 |cff19ff19(+101)|r / 300")
+  setSkill(S, MIDNIGHT_FISHING, "Pesca de Medianoche", 285.9, 8.2, 300.5)
+  assertEq(ns.SkillLineText(ns.GetSkillLine()), "Pesca de Medianoche 285 |cff19ff19(+8)|r / 300",
+    "the name is the game's own, and the numbers are whole")
+end)
+
+test("skill_loads_lazily", function()
+  local ns, S = loadSkilled(285, 8)
+  assertSame(skillFrame(S).events, {}, "nothing is listened to before it is needed")
+  assertEq(#S.skillRequests, 0, "and the client is asked for nothing")
+  assertTrue(ns.GetSkillLine() ~= nil)  -- the window's first paint
+  assertSame(skillFrame(S).events, { SKILL_LINES_CHANGED = true }, "the first ask starts it")
+  assertEq(#S.skillRequests, 1)
+  local _, S2 = loadSkilled(285, 8)
+  cast(S2)
+  assertSame(skillFrame(S2).events, { SKILL_LINES_CHANGED = true }, "and so does the first cast")
+  assertEq(#S2.skillRequests, 1)
+end)
+
+test("no_skill_line_without_the_skill_or_the_api", function()
+  local SECRET = {}
+  local function secret() _G.issecretvalue = function(v) return v == SECRET end end
+  -- What the window gets, after a cast and an event, for a line the client reports as
+  -- `line`. Always: nothing may hide the line but its own unreadability.
+  local function shown(line, setup)
+    local ns, S = loadAddon({ db = { settings = { fishingSkill = "always" } }, setup = function(st)
+      st.skillLines[MIDNIGHT_FISHING] = line
+      if setup then setup(st) end
+    end })
+    cast(S)
+    skillChanged(S)
+    local sk = ns.GetSkillLine(true)
+    assertEq(ns.GetSkillGain(), nil)
+    _G.issecretvalue = nil
+    return sk
+  end
+  assertEq(shown(nil), nil, "a line the character doesn't have")
+  assertEq(shown({ name = "Midnight Fishing", rank = 0, modifier = 0, maxRank = 0 }), nil, "a line with nothing in it")
+  assertEq(shown({ name = "Midnight Fishing", rank = 0, modifier = 0, maxRank = 300 }), nil, "no rank")
+  assertEq(shown({ name = "Midnight Fishing", rank = 5, modifier = 0, maxRank = 0 }), nil, "no cap")
+  assertEq(shown({ name = "", rank = 5, modifier = 0, maxRank = 300 }), nil, "an empty name")
+  assertEq(shown({ rank = 5, modifier = 0, maxRank = 300 }), nil, "no name")
+  assertEq(shown({ name = "Midnight Fishing", rank = "5", modifier = 0, maxRank = 300 }), nil, "a rank that isn't a number")
+  assertEq(shown({ name = "Midnight Fishing", rank = SECRET, modifier = 0, maxRank = 300 }, secret), nil, "a secret rank")
+  assertEq(shown({ name = "Midnight Fishing", rank = 5, modifier = SECRET, maxRank = 300 }, secret), nil, "a secret bonus")
+  assertEq(shown(nil, function()
+    secret()
+    _G.C_SkillInfo = { GetSkillLineInfoByID = function() return SECRET end }
+  end), nil, "a secret answer")
+  local line = { name = "Midnight Fishing", rank = 5, modifier = 0, maxRank = 300 }
+  assertEq(shown(line, function() _G.C_SkillInfo = nil end), nil, "a client without the skill API")
+  assertEq(shown(line, function() _G.C_SkillInfo = {} end), nil, "or without the call")
+  assertSame(shown(line), { name = "Midnight Fishing", rank = 5, cap = 300 }, "the same line, readable")
+end)
+
+test("skill_first_read_is_a_baseline", function()
+  local ns, S = loadSkilled(285, 8)
+  local key = ns.CharKey()
+  cast(S)
+  catchFish(S, 111, 1)
+  skillChanged(S)
+  assertEq(ns.GetSkillGain(), nil, "a rank read for the first time is no gain")
+  assertEq(ns.GetSkillLine(true).gain, nil)
+  assertEq(_G.FishTipsDB.chars[key].session.skillGain, nil, "and nothing is saved")
+  -- A skill learned in the middle of a session: its first rank is a baseline too.
+  local ns2, S2 = loadAddon({})
+  cast(S2)
+  setSkill(S2, MIDNIGHT_FISHING, "Midnight Fishing", 1, 0, 300)
+  skillChanged(S2)
+  assertEq(ns2.GetSkillGain(), nil)
+  skillUp(S2, MIDNIGHT_FISHING, 2)
+  assertEq(ns2.GetSkillGain(), 1, "the point after it counts")
+end)
+
+test("a_skill_point_counts_once_however_it_is_noticed", function()
+  local ns, S = loadSkilled(285, 8)
+  local key = ns.CharKey()
+  cast(S)
+  catchFish(S, 111, 1)
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  skillUp(S, MIDNIGHT_FISHING, 286)            -- the client announces it
+  assertEq(ns.GetSkillGain(), 1)
+  assertEq(repaints, 1, "the new rank is repainted")
+  skillChanged(S)
+  skillChanged(S)
+  assertEq(ns.GetSkillGain(), 1, "repeating the event adds nothing")
+  assertEq(repaints, 1)
+  S.skillLines[MIDNIGHT_FISHING].rank = 287    -- no event: the window's next paint notices
+  assertSame(ns.GetSkillLine(true),
+    { name = "Midnight Fishing", rank = 287, bonus = 8, cap = 300, gain = 2 }, "the line")
+  skillChanged(S)
+  assertEq(ns.GetSkillGain(), 2, "and the late event doesn't count it again")
+  S.skillLines[MIDNIGHT_FISHING].rank = 289    -- neither: the next cast notices
+  S.advance(20)
+  cast(S)
+  assertEq(ns.GetSkillGain(), 4)
+  assertEq(_G.FishTipsDB.chars[key].session.skillGain, 4, "kept in the session snapshot")
+end)
+
+test("a_rise_before_the_first_cast_is_not_a_gain", function()
+  -- A session restored at login and a rank that settles late: nothing was caught yet.
+  local db = { version = 1, chars = { ["Tester-TestRealm"] = { session = {
+    casts = 3, activeTime = 60, zones = {}, lastCastEpoch = 1720000000 - 60,
+  } } } }
+  local ns, S = loadAddon({ db = db })
+  setSkill(S, MIDNIGHT_FISHING, "Midnight Fishing", 0, 0, 0)
+  assertEq(ns.GetSkillLine(), nil)
+  setSkill(S, MIDNIGHT_FISHING, "Midnight Fishing", 284, 0, 300)
+  skillChanged(S)
+  skillUp(S, MIDNIGHT_FISHING, 285)
+  assertEq(ns.GetSkillLine().rank, 285)
+  assertEq(ns.GetSkillGain(), nil, "no cast yet this login: a rise is the rank settling")
+  cast(S)
+  skillUp(S, MIDNIGHT_FISHING, 286)
+  assertEq(ns.GetSkillGain(), 1, "after a cast it is a point")
+end)
+
+test("a_rank_that_fell_is_not_counted_on_the_way_back", function()
+  local ns, S = loadSkilled(285, 0)
+  cast(S)
+  skillUp(S, MIDNIGHT_FISHING, 1)      -- a low value that doesn't last
+  skillUp(S, MIDNIGHT_FISHING, 285)
+  assertEq(ns.GetSkillGain(), nil, "back where it was: not 284 points")
+  skillUp(S, MIDNIGHT_FISHING, 286)
+  assertEq(ns.GetSkillGain(), 1, "the next real point counts")
+end)
+
+test("an_unrelated_skill_event_is_quiet", function()
+  local ns, S = loadSkilled(285, 8)
+  cast(S)
+  local repaints, asked = 0, #S.skillRequests
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  skillChanged(S)  -- some other skill line moved
+  assertEq(repaints, 0, "nothing to repaint")
+  assertEq(ns.GetSkillGain(), nil)
+  assertEq(#S.skillRequests, asked + 1, "it costs one read")
+end)
+
+test("a_bonus_that_comes_and_goes_repaints_and_is_no_gain", function()
+  local ns, S = loadSkilled(285, 0)
+  cast(S)
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  S.skillLines[MIDNIGHT_FISHING].modifier = 25  -- a lure goes on
+  skillChanged(S)
+  assertEq(repaints, 1)
+  assertEq(ns.SkillLineText(ns.GetSkillLine()), "Midnight Fishing 285 |cff19ff19(+25)|r / 300")
+  S.skillLines[MIDNIGHT_FISHING].modifier = 0   -- and runs out
+  skillChanged(S)
+  assertEq(repaints, 2)
+  assertEq(ns.SkillLineText(ns.GetSkillLine()), "Midnight Fishing 285 / 300")
+  assertEq(ns.GetSkillGain(), nil)
+end)
+
+test("a_point_noticed_at_the_next_cast_stays_with_its_session", function()
+  -- The event never came. The cast after the catch notices the point, and it does so
+  -- before that cast is recorded, which is where a session can end.
+  local function outing(sessionEnd)
+    local ns, S = loadSkilled(285, 0, { db = { settings = { sessionEnd = sessionEnd } } })
+    cast(S)
+    catchFish(S, 111, 1)
+    S.skillLines[MIDNIGHT_FISHING].rank = 286
+    S.advance(31 * 60)
+    cast(S)
+    return ns.GetSkillGain(), ns.GetTotals(ns.CharKey(), "session").casts
+  end
+  local gain, casts = outing("manual")
+  assertEq(casts, 2, "the session goes on")
+  assertEq(gain, 1, "and the point is its own")
+  gain, casts = outing("idle")
+  assertEq(casts, 1, "the idle rule started a new session")
+  assertEq(gain, nil, "which did not earn the point")
+end)
+
+test("a_skill_point_with_no_live_session_is_not_counted", function()
+  local ns, S = loadSkilled(285, 0)
+  local key = ns.CharKey()
+  cast(S)
+  ns.ResetSession()                    -- the New session button
+  skillUp(S, MIDNIGHT_FISHING, 286)
+  assertEq(ns.GetSkillGain(), nil)
+  assertEq(_G.FishTipsDB.chars[key].session, nil, "and no session is started for it")
+  cast(S)
+  assertEq(ns.GetSkillGain(), nil, "nor is it carried into the next one")
+end)
+
+test("skill_gain_survives_a_reload_and_ends_with_the_session", function()
+  local ns, S = loadSkilled(285, 0)
+  cast(S)
+  skillUp(S, MIDNIGHT_FISHING, 286)
+  assertEq(ns.GetSkillGain(), 1)
+  local saved, epoch = deepCopy(_G.FishTipsDB), S.epoch
+  -- A /reload a minute later: the saved data comes back, and the skill is read anew.
+  local ns2, S2 = loadSkilled(286, 0, { db = saved, setup = function(st) st.epoch = epoch + 60 end })
+  assertEq(ns2.GetSkillGain(), 1, "restored with the session")
+  assertEq(ns2.GetSkillLine(true).gain, 1, "the first read after it is a baseline: nothing is counted twice")
+  cast(S2)
+  skillChanged(S2)
+  assertEq(ns2.GetSkillGain(), 1)
+  skillUp(S2, MIDNIGHT_FISHING, 287)
+  assertEq(ns2.GetSkillGain(), 2, "and the session goes on counting")
+  S2.advance(31 * 60)
+  cast(S2)
+  assertEq(ns2.GetSkillGain(), nil, "a new session starts without it")
+  assertEq(ns2.GetSkillLine(true).gain, nil)
+end)
+
+test("skill_line_until_maxed", function()
+  local ns = loadSkilled(300, 12)
+  assertEq(ns.GetSkillLine(), nil, "at the cap there is nothing left to level, whatever the bonus")
+  ns.GetSettings().fishingSkill = "always"
+  assertSame(ns.GetSkillLine(), { name = "Midnight Fishing", rank = 300, bonus = 12, cap = 300 }, "Always shows it")
+  local S
+  ns, S = loadSkilled(299, 0)
+  assertEq(ns.GetSkillLine().rank, 299, "one point short of the cap: shown")
+  -- Reaching the cap doesn't make the line vanish: it stays to the end of that session.
+  cast(S)
+  skillUp(S, MIDNIGHT_FISHING, 300)
+  assertSame(ns.GetSkillLine(true), { name = "Midnight Fishing", rank = 300, cap = 300, gain = 1 },
+    "the session it maxed in")
+  assertTrue(ns.GetSkillLine() ~= nil, "in the Lifetime view too")
+  local saved, epoch = deepCopy(_G.FishTipsDB), S.epoch
+  local ns3, S3 = loadSkilled(300, 0, { db = saved, setup = function(st) st.epoch = epoch + 60 end })
+  assertTrue(ns3.GetSkillLine() ~= nil, "across a /reload")
+  S3.advance(31 * 60)
+  cast(S3)
+  assertEq(ns3.GetSkillLine(), nil, "and is gone from the next session")
+end)
+
+test("skill_gain_is_given_only_when_asked_for", function()
+  local ns, S = loadSkilled(285, 0)
+  cast(S)
+  skillUp(S, MIDNIGHT_FISHING, 286)
+  assertEq(ns.GetSkillLine(true).gain, 1, "the Session view asks for it")
+  assertEq(ns.GetSkillLine().gain, nil, "the Lifetime view doesn't")
+  assertEq(ns.GetSkillLine(false).gain, nil)
+end)
+
+test("with_the_skill_line_disabled_nothing_about_it_happens", function()
+  local ns, S = loadSkilled(285, 8, { db = { settings = { fishingSkill = "off" } } })
+  local key = ns.CharKey()
+  assertEq(ns.GetSkillLine(true), nil)
+  cast(S)
+  catchFish(S, 111, 1)
+  skillUp(S, MIDNIGHT_FISHING, 286)  -- nobody listens
+  S.advance(20)
+  cast(S)
+  assertEq(ns.GetSkillLine(true), nil)
+  assertEq(#S.skillRequests, 0, "the client is asked for nothing")
+  assertSame(skillFrame(S).events, {}, "no event is listened to")
+  assertEq(_G.FishTipsDB.chars[key].session.skillGain, nil, "and nothing is saved")
+end)
+
+test("the_other_pins_hold_whatever_the_skill_line_does", function()
+  -- A skill that doesn't rise adds nothing to what an outing stores, in any mode.
+  local function outing(mode, rank)
+    local db = storedDataAfterOuting({ db = { settings = { fishingSkill = mode } }, setup = function(st)
+      setSkill(st, MIDNIGHT_FISHING, "Midnight Fishing", rank, 8, 300)
+    end })
+    local settings = deepCopy(DEFAULT_SETTINGS)
+    settings.alertQuality, settings.includeJunk, settings.fishingSkill = "epic", false, mode
+    assertSame(db, {
+      version = 1, addonVersion = "test", settings = settings,
+      chars = { ["Tester-TestRealm"] = OUTING_CHARACTER },
+    }, "saved data with the skill line on " .. mode)
+  end
+  outing("off", 285)
+  outing("untilmaxed", 285)
+  outing("always", 300)
+end)
+
+test("a_skill_gain_is_the_only_thing_added_to_what_is_saved", function()
+  local ns, S = loadSkilled(285, 8)
+  local key = ns.CharKey()
+  cast(S)
+  catchFish(S, 111, 2, 1)
+  skillUp(S, MIDNIGHT_FISHING, 286)
+  local zones = { Zone1 = { mapID = 1500, subs = { SubA = { mapID = 1500, items = {
+    [111] = { count = 2, name = "Item111", quality = 1, link = "item:111" },
+  } } } } }
+  assertSame(_G.FishTipsDB.chars[key], {
+    lifetime = { casts = 1, zones = deepCopy(zones) },
+    session = {
+      casts = 1, activeTime = 0, zones = zones, skillGain = 1,
+      lastCastAt = 1000, lastCastEpoch = 1720000000, lastCastZone = "Zone1",
+    },
+  }, "saved character")
+end)
+
+test("turning_the_skill_line_off_takes_effect_at_once", function()
+  local ns, S = loadSkilled(285, 0)
+  cast(S)
+  assertTrue(ns.GetSkillLine() ~= nil)
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  _G.SlashCmdList["FISHTIPS"]("skill off")
+  assertEq(repaints, 1, "the window repaints without the line")
+  assertSame(skillFrame(S).events, {}, "the listening stops")
+  assertEq(ns.GetSkillLine(), nil)
+  local asked = #S.skillRequests
+  skillUp(S, MIDNIGHT_FISHING, 286)
+  S.advance(20)
+  cast(S)
+  assertEq(#S.skillRequests, asked, "and nothing more is asked")
+  -- Back on: a new baseline. The point gained meanwhile is not counted, and nothing
+  -- counts again before a cast.
+  _G.SlashCmdList["FISHTIPS"]("skill always")
+  assertEq(ns.GetSkillLine(true).rank, 286)
+  assertEq(ns.GetSkillLine(true).gain, nil)
+  skillUp(S, MIDNIGHT_FISHING, 287)
+  assertEq(ns.GetSkillGain(), nil, "no cast since it was turned on")
+  S.advance(20)
+  cast(S)
+  skillUp(S, MIDNIGHT_FISHING, 288)
+  assertEq(ns.GetSkillGain(), 1)
+end)
+
+test("the_options_dropdown_applies_the_skill_setting", function()
+  local ns, S = loadSkilled(285, 0, { setup = function(st) st.installSettingsPanel() end })
+  cast(S)
+  assertSame(skillFrame(S).events, { SKILL_LINES_CHANGED = true })
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  ns.GetSettings().fishingSkill = "off"  -- what the dropdown does to the bound table
+  S.panel.callbacks["FishTips_fishingSkill"]()
+  assertSame(skillFrame(S).events, {}, "Disabled stops the listening")
+  assertEq(ns.GetSkillLine(), nil)
+  assertEq(repaints, 1)
+  local choices = {}
+  for _, o in ipairs(S.panel.byKey.fishingSkill.options()) do
+    choices[#choices + 1] = o.value .. "=" .. o.label
+  end
+  assertEq(table.concat(choices, ", "), "untilmaxed=Until maxed, always=Always, off=Disabled")
+  assertEq(S.panel.byKey.fishingSkill.name, "Show fishing skill")
+  assertEq(S.panel.byKey.fishingSkill.parent, nil, "it depends on no other setting")
+end)
+
+test("demo_has_a_skill_line_of_its_own", function()
+  local ns, S = loadSkilled(120, 0)
+  ns.SetDemo(true)
+  assertSame(ns.GetSkillLine(true),
+    { name = "Midnight Fishing", rank = 285, bonus = 8, cap = 300, gain = 3 }, "the demo line")
+  assertEq(ns.GetSkillLine().gain, nil)
+  assertEq(#S.skillRequests, 0, "the mock asks the client nothing")
+  ns.GetSettings().fishingSkill = "off"
+  assertEq(ns.GetSkillLine(true), nil, "Disabled hides the mock too")
+  local nsF = loadForever({})
+  nsF.SetDemo(true)
+  assertSame(nsF.GetSkillLine(true),
+    { name = "Fishing", rank = 7, bonus = 25, cap = 75, gain = 2 }, "that game's demo line")
+end)
+
+-- ---- the same reader in WoW: Forever, whose one Fishing line is capped by training
+
+-- A Forever character with Fishing at rank/cap.
+local function loadForeverSkilled(rank, modifier, cap, opts)
+  return loadWithSkill(loadForever, CLASSIC_FISHING, "Fishing", rank, modifier, cap, opts)
+end
+
+test("forever_skill_line_reads_the_classic_line", function()
+  local ns, S = loadForeverSkilled(7, 25, 75)
+  setSkill(S, 2943, "Fishing", 7, 25, 75)  -- its child line says the same, and is never asked for
+  local sk = ns.GetSkillLine()
+  assertSame(sk, { name = "Fishing", rank = 7, bonus = 25, cap = 75 }, "the skill line")
+  assertEq(ns.SkillLineText(sk), "Fishing 7 |cff19ff19(+25)|r / 75")
+  castForever(S)
+  skillChanged(S)
+  assertEq(#S.skillRequests, 3)
+  for _, id in ipairs(S.skillRequests) do assertEq(id, CLASSIC_FISHING, "only its own line is ever asked for") end
+end)
+
+test("forever_skill_line_stays_at_a_training_tier", function()
+  local function shown(rank, cap)
+    local ns = loadForeverSkilled(rank, 0, cap)
+    return ns.GetSkillLine() ~= nil
+  end
+  assertEq(shown(6, 75), true)
+  assertEq(shown(75, 75), true, "capped at a tier: a trainer raises it, so the line stays")
+  assertEq(shown(150, 150), true)
+  assertEq(shown(225, 225), true)
+  assertEq(shown(300, 300), false, "the end of the range")
+  assertEq(shown(300, 375), true, "unless the range ever grows past it")
+  -- Reaching the end keeps the line for the rest of that session, as on Retail.
+  local ns, S = loadForeverSkilled(299, 0, 300)
+  castForever(S)
+  skillUp(S, CLASSIC_FISHING, 300)
+  assertSame(ns.GetSkillLine(true), { name = "Fishing", rank = 300, cap = 300, gain = 1 }, "the session it maxed in")
+  S.advance(31 * 60)
+  castForever(S)
+  assertEq(ns.GetSkillLine(), nil, "gone from the next session")
+  ns.GetSettings().fishingSkill = "always"
+  assertTrue(ns.GetSkillLine() ~= nil, "Always still shows it")
+end)
+
+test("forever_a_trainer_visit_repaints_and_is_no_gain", function()
+  local ns, S = loadForeverSkilled(75, 0, 75)
+  castForever(S)
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  S.skillLines[CLASSIC_FISHING].maxRank = 150
+  skillChanged(S)
+  assertEq(repaints, 1)
+  assertEq(ns.SkillLineText(ns.GetSkillLine()), "Fishing 75 / 150")
+  assertEq(ns.GetSkillGain(), nil)
+end)
+
+test("forever_skill_gain_counts_and_survives_a_reload", function()
+  local ns, S = loadForeverSkilled(6, 0, 75)
+  castForever(S)
+  catchFish(S, 111, 1)
+  skillUp(S, CLASSIC_FISHING, 7)
+  assertEq(ns.GetSkillLine(true).gain, 1)
+  assertEq(_G.FishTipsDB.chars[FOREVER_OWN].session.skillGain, 1, "under the full-name key")
+  local saved, epoch = deepCopy(_G.FishTipsDB), S.epoch
+  local ns2, S2 = loadForeverSkilled(7, 0, 75, { db = saved, setup = function(st) st.epoch = epoch + 60 end })
+  assertEq(ns2.GetSkillLine(true).gain, 1, "restored, and not counted twice")
+  castForever(S2)
+  skillUp(S2, CLASSIC_FISHING, 8)
+  assertEq(ns2.GetSkillGain(), 2)
+end)
+
+test("forever_nothing_about_the_skill_happens_when_disabled", function()
+  local db = storedDataAfterOuting({ db = { settings = { fishingSkill = "off" } }, setup = function(st)
+    st.forever()
+    setSkill(st, CLASSIC_FISHING, "Fishing", 7, 25, 75)
+  end })
+  local settings = deepCopy(DEFAULT_SETTINGS)
+  settings.alertQuality, settings.includeJunk = "epic", false  -- the outing's two slash commands
+  settings.priceDetail, settings.fishingSkill = "all", "off"
+  assertSame(db, {
+    version = 1, addonVersion = "test", settings = settings,
+    chars = { [FOREVER_OWN] = OUTING_CHARACTER },
+  }, "saved data")
+  local ns, S = loadForeverSkilled(7, 25, 75, { db = { settings = { fishingSkill = "off" } } })
+  castForever(S)
+  skillUp(S, CLASSIC_FISHING, 8)
+  assertEq(ns.GetSkillLine(true), nil)
+  assertEq(#S.skillRequests, 0, "the client is asked for nothing")
+  assertSame(skillFrame(S).events, {}, "no event is listened to")
+  assertEq(ns.GetSkillGain(), nil)
+end)
+
+test("forever_a_skill_read_files_nothing_under_a_guess", function()
+  -- No surname yet: reads answer under a first-name guess, which nothing is filed under.
+  local ns, S = loadForeverSkilled(7, 0, 75, { setup = function(st) st.surname = nil end })
+  assertEq(ns.GetSkillLine(true).rank, 7)
+  skillUp(S, CLASSIC_FISHING, 8)
+  assertEq(ns.GetSkillLine(true).gain, nil)
+  assertEq(next(_G.FishTipsDB.chars), nil, "reading the skill writes nothing")
 end)
 
 -- ---------------------------------------------------------------------------

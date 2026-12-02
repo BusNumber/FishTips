@@ -33,6 +33,7 @@ local DEFAULTS = {
   includeJunk = true,       -- show gray (quality-0) catches in the stats window + totals
   sortJunkLast = true,      -- with junk shown, sort gray catches below every non-junk catch
   listIcons = true,         -- show item icons in the stats window catch list
+  fishingSkill = "untilmaxed", -- the skill line in the window: "untilmaxed" | "always" | "off" (read live by Skill.lua)
   auctionatorPrices = true, -- show session gold values from Auctionator (only renders if it's installed)
   priceDetail = "gold",     -- price precision: "gold" | "goldsilver" | "all" (picker deferred; pinned to gold)
   autoOpen = "full",        -- on fishing start, show: "off" | "full" (window) | "collapsed" (strip)
@@ -98,6 +99,9 @@ local function applyDefaults(s)
   if type(s.includeJunk) ~= "boolean" then s.includeJunk = DEFAULTS.includeJunk end
   if type(s.sortJunkLast) ~= "boolean" then s.sortJunkLast = DEFAULTS.sortJunkLast end
   if type(s.listIcons) ~= "boolean" then s.listIcons = DEFAULTS.listIcons end
+  if s.fishingSkill ~= "untilmaxed" and s.fishingSkill ~= "always" and s.fishingSkill ~= "off" then
+    s.fishingSkill = DEFAULTS.fishingSkill
+  end
   if type(s.auctionatorPrices) ~= "boolean" then s.auctionatorPrices = DEFAULTS.auctionatorPrices end
   -- The precision picker isn't shipped yet (its options control is hidden), so everyone is
   -- pinned to the game's own precision for now: whole gold, or down to the copper where
@@ -172,6 +176,14 @@ local function SessionEndOptions()
   c:Add("zone",     L.CHOICE_SESSION_ZONE)
   c:Add("zoneidle", L.CHOICE_SESSION_ZONEIDLE)
   c:Add("manual",   L.CHOICE_SESSION_MANUAL)
+  return c:GetData()
+end
+
+local function SkillOptions()
+  local c = Settings.CreateControlTextContainer()
+  c:Add("untilmaxed", L.CHOICE_SKILL_UNMAXED)
+  c:Add("always",     L.CHOICE_SKILL_ALWAYS)
+  c:Add("off",        L.CHOICE_SKILL_OFF)
   return c:GetData()
 end
 
@@ -325,6 +337,13 @@ function RegisterPanel()
     L.OPT_LIST_ICONS_TIP)
   Settings.SetOnValueChangedCallback(addonName .. "_listIcons", function()
     if ns.FireRefresh then ns.FireRefresh() end
+  end)
+  -- The Fishing skill line. Top-level, and offered in both games: it depends on no other
+  -- setting. Skill.lua starts or stops reading on the change, then repaints.
+  Settings.CreateDropdown(category, Register("fishingSkill", L.OPT_SKILL), SkillOptions,
+    L.OPT_SKILL_TIP)
+  Settings.SetOnValueChangedCallback(addonName .. "_fishingSkill", function()
+    if ns.SkillSettingChanged then ns.SkillSettingChanged() end
   end)
   -- Auctionator integration: show session gold values. On by default, but only ever renders when
   -- Auctionator is installed (ns.PricingActive gates on the API being present). Kept a plain
@@ -508,6 +527,14 @@ SlashCmdList["FISHTIPS"] = function(msg)
     else
       say("icons: on | off  (currently " .. (settings.listIcons ~= false and "on" or "off") .. ")")
     end
+  elseif cmd == "skill" then
+    if rest == "untilmaxed" or rest == "always" or rest == "off" then
+      settings.fishingSkill = rest
+      if ns.SkillSettingChanged then ns.SkillSettingChanged() end
+      say(L.CHAT_SET_SKILL:format(rest))
+    else
+      say("skill: untilmaxed | always | off  (currently " .. (settings.fishingSkill or "untilmaxed") .. ")")
+    end
   elseif cmd == "auc" then
     if rest == "on" or rest == "off" then
       settings.auctionatorPrices = (rest == "on")
@@ -555,6 +582,6 @@ SlashCmdList["FISHTIPS"] = function(msg)
   else
     say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  "
       .. (hasScore and "alerts rank on|off  |  score on|off  |  " or "")
-      .. "junk on|off  |  junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off")
+      .. "junk on|off  |  junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  auc on|off  |  demo on|off")
   end
 end

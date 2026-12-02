@@ -21,8 +21,17 @@ local IS_FOREVER = WOW_PROJECT_ID == (WOW_PROJECT_CAMELOT or 18)
 --                        options and commands are not offered.
 --   ns.PRICE_DETAIL      how fine a price is shown: "gold" where a fish sells for gold,
 --                        "all" (down to the copper) where it sells for silver.
+--   ns.FISHING_SKILL_LINE  the skill line Skill.lua reads. Retail keeps one Fishing line
+--                        per expansion under a parent (356) that reports the wrong cap
+--                        and no bonus, so the current expansion's own line is read:
+--                        2911, Midnight Fishing. Forever has the one line, 356.
+--   ns.FISHING_SKILL_TOP   the rank the skill ends at, where a line's cap is not it:
+--                        Forever's cap is the tier trained so far (75, 150, ...), and
+--                        the range ends at 300. nil where the line's cap is the end.
 ns.HAS_ANGLIN_SCORE = not IS_FOREVER
 ns.PRICE_DETAIL = IS_FOREVER and "all" or "gold"
+ns.FISHING_SKILL_LINE = IS_FOREVER and 356 or 2911
+ns.FISHING_SKILL_TOP = IS_FOREVER and 300 or nil
 
 -- ---------------------------------------------------------------------------
 -- Refresh notification (data layer -> presentation)
@@ -178,7 +187,7 @@ end
 -- lazily at the next cast (never by a timer or zone event), so a finished session
 -- stays readable on screen until fishing actually resumes.
 -- ---------------------------------------------------------------------------
-local realSession = {}  -- [charKey] = { casts, zones, activeTime, lastCastAt, lastCastEpoch, lastCastZone, scoreGain }
+local realSession = {}  -- [charKey] = { casts, zones, activeTime, lastCastAt, lastCastEpoch, lastCastZone, scoreGain, skillGain }
 
 -- The per-gap cap on counted session time (seconds); also the auto-hide delay.
 local function pauseGraceSecs()
@@ -970,6 +979,24 @@ function ns.GetScoreGain(itemID)
   return sess and sess.scoreGain and sess.scoreGain[itemID] or nil
 end
 
+-- How many Fishing skill points this session gained (Skill.lua notices the rises). Kept
+-- in the session bucket like the score gains, and absent until there is a point. Unlike
+-- them it never starts a session: a session is born from a cast, and a point with no
+-- live session to belong to is dropped. True when the points were counted.
+function ns.NoteSkillGain(points)
+  local key = ns.CharKey()
+  local sess = key and realSession[key]
+  if not sess then return false end
+  sess.skillGain = (sess.skillGain or 0) + points
+  return true
+end
+
+function ns.GetSkillGain()
+  local key = ns.CharKey()
+  local sess = key and realSession[key]
+  return sess and sess.skillGain or nil
+end
+
 -- Internal recorder: writes the catch, fires nothing. The loot handler batches many of
 -- these into ONE refresh per loot window; the public seam below keeps the old behavior.
 -- Returns true when the catch was actually recorded.
@@ -1125,6 +1152,8 @@ local function restoreSession(key)
       if type(itemID) ~= "number" or type(gain) ~= "number" then snap.scoreGain[itemID] = nil end
     end
   end
+  -- Skill gain: a number of points above zero, or it is dropped.
+  if type(snap.skillGain) ~= "number" or snap.skillGain <= 0 then snap.skillGain = nil end
   snap.lastCastAt = nil
   local gap
   if snap.lastCastEpoch and time then gap = time() - snap.lastCastEpoch end
@@ -1219,6 +1248,9 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)  -- arg3 = spellID (spe
         ns.lastFishing = GetTime()
         lootProcessed = false  -- a new cast: any previous loot window is over, even if LOOT_CLOSED was missed
         cancelPauseTimer()     -- fishing resumed; a pending pause no longer applies
+        -- Before the cast is recorded: that is where a session can end, and a skill
+        -- point from the last catch belongs to the session it was earned in.
+        if ns.NoteSkillCast then ns.NoteSkillCast() end
         ns.RecordCast()
         ns.FireFishingStart()
       end

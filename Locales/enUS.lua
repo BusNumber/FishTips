@@ -64,6 +64,13 @@ L["SCORE_OF"]           = "%s / %s"        -- a score against what it can reach:
 L["SCORE_SESSION_GAIN"] = "This session"   -- tooltip label: how much the fish's score rose this session
 L["SCORE_GAIN_VALUE"]   = "+%s"            -- that rise
 
+-- The Fishing skill, on a line under the location. %s is the game's own name for the
+-- skill ("Midnight Fishing"), then come the rank and the cap; in the second form the
+-- bonus from lures and gear sits between them.
+L["SKILL_LINE"]       = "%s %d / %d"     -- "Fishing 7 / 75"
+L["SKILL_LINE_BONUS"] = "%s %d %s / %d"  -- "Midnight Fishing 285 (+8) / 300"
+L["SKILL_BONUS"]      = "(+%d)"          -- that bonus
+
 L["ZONES_TITLE"] = "Top zones" -- Lifetime view's chart of the zones with the most catches
 L["ZONES_EMPTY"] = "No zones tracked yet."
 
@@ -134,6 +141,7 @@ L["CHAT_SET_SCORE"]         = "Anglin' Score %s."
 L["CHAT_SET_JUNK"]          = "junk items %s."
 L["CHAT_SET_JUNK_SORT"]     = "junk sort %s."
 L["CHAT_SET_ICONS"]         = "list icons %s."
+L["CHAT_SET_SKILL"]         = "fishing skill: %s."
 L["CHAT_SET_PRICES"]        = "auctionator prices %s."
 L["CHAT_SET_THEME"]         = "theme set to %s."
 
@@ -166,6 +174,9 @@ L["CHOICE_SESSION_MANUAL"]   = "Manually only"
 L["CHOICE_OPEN_OFF"]         = "Disabled"
 L["CHOICE_OPEN_FULL"]        = "Full window"
 L["CHOICE_OPEN_COMPACT"]     = "Compact view"
+L["CHOICE_SKILL_UNMAXED"]    = "Until maxed"
+L["CHOICE_SKILL_ALWAYS"]     = "Always"
+L["CHOICE_SKILL_OFF"]        = "Disabled"
 
 -- The value shown beside a slider: seconds, gold, minutes.
 L["UNIT_SECONDS"] = "%.2fs"
@@ -216,6 +227,8 @@ L["OPT_SORT_JUNK"]         = "Sort junk below real catches"
 L["OPT_SORT_JUNK_TIP"]     = "Keep gray (junk) catches at the bottom of the catch list, below everything else you caught."
 L["OPT_LIST_ICONS"]        = "Show item icons"
 L["OPT_LIST_ICONS_TIP"]    = "Show each catch's item icon in the stats window list."
+L["OPT_SKILL"]             = "Show fishing skill"
+L["OPT_SKILL_TIP"]         = "Show your fishing skill under the location in the stats window, with any bonus from lures and gear and how much it rose this session. \"Until maxed\" drops the line once the skill can't go any higher."
 L["OPT_PRICES"]            = "Show Auctionator prices"
 L["OPT_PRICES_TIP"]        = "Show estimated gold value (from Auctionator) for the current session. Requires the Auctionator addon."
 

@@ -429,6 +429,9 @@ local function gatherData()
     items = (mode == "session") and ns.GetSessionItems(sessionScope)
             or ns.GetLocationItems(lifeScope, mode, loc.zone, loc.subZone),
     zones = wantZones and ns.GetZoneTotals(lifeScope, "lifetime") or nil,
+    -- The logged-in character's Fishing skill, whatever the scope: it sits with the
+    -- location, which is also "you, here, now". Only the Session view shows its gain.
+    skill = ns.GetSkillLine and ns.GetSkillLine(mode == "session") or nil,
   }
 end
 
@@ -608,14 +611,41 @@ local function renderScoreLine(body, p, y)
   return y - 20
 end
 
+-- The Fishing skill, a quiet second line inside the location box of both layouts:
+-- "Midnight Fishing 285 (+8) / 300" (worded in Skill.lua), and in the Session view the
+-- points gained this session at the right, behind the green up arrow the rows use for
+-- "rose this session". A box with this line is SKILL_LINE_H taller. `width` is the room
+-- from x to the box's right padding; a long name gives way to the gain, never the
+-- other way round.
+local SKILL_LINE_H = 16
+local function renderSkillLine(box, p, sk, x, y, width)
+  local text = bodyFS(box, 11, p.textSecondary)
+  text:SetPoint("TOPLEFT", x, y); text:SetWordWrap(false)
+  text:SetText(ns.SkillLineText(sk))
+  local room = width
+  if sk.gain then
+    local gain = bodyFS(box, 11, p.textPrimary)
+    gain:SetPoint("TOPRIGHT", box, "TOPLEFT", x + width, y); gain:SetJustifyH("RIGHT")
+    gain:SetText(fmtNum(sk.gain))
+    local up = bodyTex(box, { 1, 1, 1, 1 }, "ARTWORK")
+    up:SetAtlas("bags-greenarrow"); up:SetSize(9, 9)
+    up:SetPoint("RIGHT", gain, "LEFT", -3, 0)
+    room = width - gain:GetStringWidth() - 12 - 10  -- the number, its arrow, a gap
+  end
+  if text:GetStringWidth() > room then text:SetWidth(room) end
+end
+
 -- ---------------------------------------------------------------------------
 -- Body layouts
 -- ---------------------------------------------------------------------------
 local function BuildBody_Classic(body, p, data)
   local y = -8
 
+  -- With a skill line the hero is that much taller, and its stats sit that much lower.
+  local sk = data.skill
+  local drop = sk and SKILL_LINE_H or 0
   local hero = bodyFrame(body)
-  hero:SetPoint("TOPLEFT", PAD, y); hero:SetSize(INNER, 58)
+  hero:SetPoint("TOPLEFT", PAD, y); hero:SetSize(INNER, 58 + drop)
   local heroBg = bodyTex(hero, { p.accent[1], p.accent[2], p.accent[3], 0.08 })
   heroBg:SetAllPoints()
   local accentBar = bodyTex(hero, p.accent, "ARTWORK")
@@ -626,18 +656,19 @@ local function BuildBody_Classic(body, p, data)
     local badge = makeBadge(hero, p, L.BADGE_SPECIAL_POOL)
     badge:SetPoint("TOPRIGHT", -8, -7)
   end
+  if sk then renderSkillLine(hero, p, sk, 10, -26, INNER - 18) end
   local function stat(ax, value, label, color)
     local v = bodyFS(hero, 16, color or p.textPrimary)
-    v:SetPoint("TOPLEFT", ax, -26); v:SetText(value)
+    v:SetPoint("TOPLEFT", ax, -26 - drop); v:SetText(value)
     local l = bodyFS(hero, 11, p.textSecondary)
-    l:SetPoint("TOPLEFT", ax, -44); l:SetText(label)
+    l:SetPoint("TOPLEFT", ax, -44 - drop); l:SetText(label)
   end
   local totals = (data.mode == "session") and data.session or data.lifetime
   local rate = totals.ratePerHour and tostring(totals.ratePerHour) or "-"
   stat(12, tostring(totals.catches), L.STAT_CATCHES)
   stat(120, tostring(totals.casts), L.STAT_CASTS)
   stat(216, rate, L.STAT_RATE, p.accent)
-  y = y - 58 - 10
+  y = y - 58 - drop - 10
 
   local lbl = bodyFS(body, 11, p.textSecondary)
   lbl:SetPoint("TOPLEFT", PAD, y)
@@ -681,19 +712,26 @@ local function BuildBody_Tiles(body, p, data)
   local y = -8
 
   -- Location box. The catch counts live in the tiles-free body below + the footer stat bar,
-  -- so this header carries just the current zone/subzone (no cast count -- it's in the footer).
+  -- so this header carries just the current zone/subzone (no cast count -- it's in the footer)
+  -- and, under it, the Fishing skill when there is one to show. Without a skill line the
+  -- box is the one-line box it always was, the location centered in it; with one, the
+  -- location and its badge move up to the first line.
+  local sk = data.skill
+  local blockH = 32 + (sk and SKILL_LINE_H or 0)
   local block = bodyFrame(body)
-  block:SetPoint("TOPLEFT", PAD, y); block:SetSize(INNER, 32)
+  block:SetPoint("TOPLEFT", PAD, y); block:SetSize(INNER, blockH)
   local bbg = bodyTex(block, { p.accent[1], p.accent[2], p.accent[3], 0.09 })
   bbg:SetAllPoints()
   bodyBorder(block, { p.accent[1], p.accent[2], p.accent[3], 0.28 })
   local loc = bodyFS(block, 13, p.textPrimary)
-  loc:SetPoint("LEFT", 10, 0); loc:SetText(locText(data.loc))
+  if sk then loc:SetPoint("TOPLEFT", 10, -9) else loc:SetPoint("LEFT", 10, 0) end
+  loc:SetText(locText(data.loc))
   if data.loc.isSpecialPool then
     local badge = makeBadge(block, p, L.BADGE_SPECIAL_POOL)
-    badge:SetPoint("RIGHT", -8, 0)
+    if sk then badge:SetPoint("TOPRIGHT", -8, -8) else badge:SetPoint("RIGHT", -8, 0) end
   end
-  y = y - 32 - 10
+  if sk then renderSkillLine(block, p, sk, 10, -28, INNER - 20) end
+  y = y - blockH - 10
 
   local lbl = bodyFS(body, 11, p.textSecondary)
   lbl:SetPoint("TOPLEFT", PAD, y)

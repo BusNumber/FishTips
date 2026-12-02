@@ -24,6 +24,8 @@ local function resetState()
   M.spellNames = { [7620] = "Fishing", [131474] = "Fishing", [131476] = "Fishing" }
   M.spellDescriptions = {} -- C_Spell.GetSpellDescription text by spell ID; absent reads as not loaded ("")
   M.spellRequests = {}     -- every spell ID passed to C_Spell.RequestLoadSpellData, in order
+  M.skillLines = {}        -- C_SkillInfo answer by skill line ID: { name=, rank=, modifier=, maxRank= }; absent reads as nil
+  M.skillRequests = {}     -- every skill line ID asked for, in order
   M.lootSlots = {}
   M.lootLinkToItem = {}
   M.lootSlotCalls = 0     -- number of LootSlot() calls since install/setLoot
@@ -226,6 +228,20 @@ function M.install()
   }
   _G.GetSpellInfo = nil
   _G.issecretvalue = nil  -- a test that models secret values installs its own and must not leak it
+
+  -- The skill reader's one call. A line the character doesn't have, or that doesn't
+  -- exist, answers nil (the default for every ID). The answer is a fresh table each
+  -- time, as in the client, and every ID asked for is recorded.
+  _G.C_SkillInfo = {
+    GetSkillLineInfoByID = function(id)
+      M.skillRequests[#M.skillRequests + 1] = id
+      local line = M.skillLines[id]
+      if not line then return nil end
+      local out = {}
+      for k, v in pairs(line) do out[k] = v end
+      return out
+    end,
+  }
 
   _G.GetNumLootItems = function() return #M.lootSlots end
   _G.GetLootSlotLink = function(i)

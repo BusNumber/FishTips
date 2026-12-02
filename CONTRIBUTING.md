@@ -44,7 +44,7 @@ A few dev-only commands help you work without fishing for an hour.
 
 - The Lua files share the addon's private table through `local addonName, ns = ...`.
 - Keep data and presentation apart. New data sources and game-state logic go in the
-  data layer (`Core.lua`, `Score.lua`) behind its seams; `UI.lua` reads only through
+  data layer (`Core.lua`, `Score.lua`, `Skill.lua`) behind its seams; `UI.lua` reads only through
   those seams.
 - Binding code stays in `Casting.lua`, to contain taint.
 - One codebase runs in Retail and in WoW: Forever. A difference between the two is a
@@ -76,8 +76,8 @@ luajit tests/run_tests.lua      # the test suite
 
 CI runs all three on every push and pull request.
 
-The suite loads the real `Locale.lua`, `Locales/enUS.lua`, `Core.lua`, `Score.lua` and
-`Settings.lua` (it reads the list from the TOC) against small WoW API stubs in
+The suite loads the real `Locale.lua`, `Locales/enUS.lua`, `Core.lua`, `Score.lua`,
+`Skill.lua` and `Settings.lua` (it reads the list from the TOC) against small WoW API stubs in
 `tests/wow_stubs.lua`,
 then drives real game events through the addon's own handlers. Each test boots a fresh
 addon world: Retail by default, WoW: Forever when its setup hook calls `stubs.forever()`
@@ -144,6 +144,15 @@ data files (a DB2 browser such as [wago.tools](https://wago.tools/db2) shows the
 
 In the game, `/ft scoredebug` shows each fish's text and what was read from it.
 
+A new expansion also brings a new Fishing skill line on Retail. The line the window
+reads is one number at the top of `Core.lua` (`ns.FISHING_SKILL_LINE`), next to the rank
+WoW: Forever's skill ends at. The `SkillLine` table lists the lines: the one to read is
+the newest whose parent is line 356. In the game, this prints what a line reports:
+
+```
+/run local s=C_SkillInfo.GetSkillLineInfoByID(2911)print(s and s.name,s and s.rank,s and s.modifier,s and s.maxRank)
+```
+
 ## Docs to update with your change
 
 - **A behavior or a design decision changed:** update [DESIGN.md](DESIGN.md). Describe
@@ -190,6 +199,9 @@ touch what you changed, with script errors on, and say in the PR what you checke
       installed, in the Session view. Without it there are no errors.
 - [ ] **Anglin' Score.** A fish with a catch rank shows it with its score, the Warband
       total sits above the footer, and with **Show Anglin' Score** off none of it shows.
+- [ ] **Fishing skill.** The line under the location matches the game's own skill
+      display, follows a lure going on and off, and gains the up arrow after a skill-up.
+      **Show fishing skill** on **Disabled** leaves the one-line location box.
 - [ ] **WoW: Forever.** Run the pass on that client too, with a fishing pole equipped
       and without the Anglin' Score line. The character list shows first names and ends
       with **Account**, prices read in silver and copper, and the options have no

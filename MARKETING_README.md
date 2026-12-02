@@ -5,6 +5,7 @@ worth, live, while you're still standing in the pool.
 ```
 Fish & Tips — this session                  78 casts · 284 catches/hr
   Voidstorm — Oceanic Vortex
+  Midnight Fishing 285 (+8) / 300           ▲ 3
     🐟 Hollow Grouper ........ 23 (32%)   ▲ Pike 81.2
     🐟 Shimmersiren .......... 18 (25%)   Trophy
     🐟 Null Voidfish ......... 15 (21%)   Minnow 76.4
@@ -22,6 +23,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
 - **Anglin' Score and catch ranks.** Chasing Briny? Every ranked fish in your list shows
   its catch rank and Anglin' Score, with your Warband total toward 2,500 right under the
   list. No more opening the Fishing Journal after every catch.
+- **Fishing skill in the window.** Track your fishing skill, with the bonus from your 
+  lure and gear, so you see the moment a lure runs out. Still leveling? It counts the 
+  points you've gained this session.
 - **Fishing-only auto-loot.** Click the bobber and everything is looted for you. Mobs
   and chests are left alone. Because the addon does the looting itself, your counts
   stay exact; no fish slips past the counter. Turn auto-loot off and it still tracks

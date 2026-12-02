@@ -11,6 +11,7 @@ you fish. For Retail and WoW: Forever.
 ```
 Fish & Tips — this session                  78 casts · 284 catches/hr
   Voidstorm — Oceanic Vortex
+  Midnight Fishing 285 (+8) / 300           ▲ 3
     🐟 Hollow Grouper ........ 23 (32%)   ▲ Pike 81.2
     🐟 Shimmersiren .......... 18 (25%)   Trophy
     🐟 Null Voidfish ......... 15 (21%)   Minnow 76.4
@@ -32,6 +33,10 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
 - **Anglin' Score and catch ranks.** Every fish with a catch rank shows its rank and
   Anglin' Score right in the list, with your Warband's total toward the Briny Best
   underneath, so you can stop opening the Fishing Journal after every catch.
+- **Your fishing skill at a glance.** The window shows your skill with the bonus from
+  your lure and gear, so you can tell the moment a lure runs out, and how many points
+  you've gained this session. Once your skill is maxed the line steps aside, unless
+  you'd rather keep it for the bonus.
 - **Fishing-only auto-loot.** Click the bobber and the whole catch is looted for you.
   Mobs and chests are left alone. Because the addon does the looting, your counts are
   exact: no fish slips past the counter. Turn auto-loot off and your catches are still
@@ -58,8 +63,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
 - **Retail and WoW: Forever.** The same tracking, looting, sessions, alerts and casting.
 
 Out of the box, tracking, auto-loot, catch ranks, rare-catch alerts and gold values are
-on (gold values only show with Auctionator installed). Casting, high-value alerts, the
-rank-up sound and the minimap button are off until you turn them on.
+on (gold values only show with Auctionator installed), and your fishing skill shows
+until it is maxed. Casting, high-value alerts, the rank-up sound and the minimap button
+are off until you turn them on.
 
 **In WoW: Forever** values are shown in gold, silver and copper, since a fish there sells 
 for silver. Equip your fishing pole before you cast, as the game requires.
@@ -108,6 +114,7 @@ too:
 | `/ft junk on\|off` | Show gray junk in the list and totals |
 | `/ft junksort on\|off` | Keep junk at the bottom of the list |
 | `/ft icons on\|off` | Item icons in the catch list |
+| `/ft skill untilmaxed\|always\|off` | Your fishing skill in the window: until it is maxed, always, or never |
 | `/ft auc on\|off` | Auctionator gold values |
 
 ## Plays by the rules

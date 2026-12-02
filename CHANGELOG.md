@@ -16,6 +16,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   always turn it off in the addon's settings or by typing `/ft score off`.
 - When a catch lifts a fish to a higher catch rank, a chat line tells you its new rank
   and score. Want a sound, too? Turn it on in settings or type `/ft alerts rank on`.
+- **Your fishing skill in the window.** The stats window now shows your fishing skill
+  with the bonus from your lure and gear, so you can tell the moment a lure runs out,
+  and how many points you've gained this session. The line hides itself once your skill
+  is maxed. To keep it for the bonus, or to turn it off, use **Show fishing skill** in
+  settings or type `/ft skill always`.
 
 ## [1.7.1] - 2026-11-01
 
