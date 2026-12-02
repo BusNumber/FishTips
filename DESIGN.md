@@ -643,8 +643,8 @@ FishTipsDB = {
 ## WoW API notes
 
 Facts about the current API surface that explain why the code looks the way it does. The
-TOC lists Interface `120105`, `120107` and `16001`, so one build serves Retail patches
-12.1.5 and 12.1.7 and WoW: Forever.
+TOC lists Interface `120107` and `16001`, so one build serves Retail patch 12.1.7 and
+WoW: Forever.
 
 ### WoW: Forever
 
@@ -892,16 +892,15 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   grays at a vendor*: on `MERCHANT_SHOW`, sell quality-0 items with
   `C_Container.UseContainerItem`, subject to a sell-rate throttle. Deleting grays on
   catch is not feasible: `DeleteCursorItem` needs a hardware event per item and can't
-  run from the loot handler. 12.1.7's `C_Item.DeleteItem(itemGUID)` is restricted too,
-  but it needs no cursor pickup, so a per-click "discard grays" control becomes
-  conceivable once 12.1.5 support ends.
+  run from the loot handler. `C_Item.DeleteItem(itemGUID)` is restricted too, but it
+  needs no cursor pickup, so a per-click "discard grays" control is conceivable.
 - **Splash or bite detection.** Not possible through a clean API. Listed only to record
   that it was considered and rejected.
 - **Fishing-skill display.** The API is awkward (see
-  [Fishing detection](#fishing-detection)). 12.1.7 adds `C_SkillInfo.GetSkillLineInfo`;
-  whether it returns Fishing on retail is an open question. Forever has the function
-  too, and is where the display would matter most: skill runs from 1 to 300 there and
-  decides what a water gives up.
+  [Fishing detection](#fishing-detection)). `C_SkillInfo.GetSkillLineInfo` and
+  `GetSkillLineInfoByID` may be a simpler route; whether they return Fishing on Retail
+  is an open question. Forever has them too, and is where the display would matter
+  most: skill runs from 1 to 300 there and decides what a water gives up.
 - **Legacy data importer.** Reading an older catch-tracker's saved data was cut from the
   first release: those trackers are largely unmaintained and their users have moved on.
 - **Lures, gear and sound.** Auto-applying the best lure (as a prompt, never silently),
@@ -939,10 +938,10 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   real use then, too.
 - **Customizable themes.** The theme engine is in place behind `ApplyTheme`. Exposing a
   chooser needs no data-layer change.
-- **APIs new in 12.1.7.** None is used, because all are absent on 12.1.5. (Forever has
-  them.)
-  `C_LootFrame.TryAutoLoot()` is the client's own loot-all and could replace the reverse
-  `LootSlot()` loop. `C_CVar.SetTempCVar` gives self-reverting CVar overrides, which
-  would make the auto-loot fallback safe. `GLOBAL_REGION_MOUSE_DOWN` fires with the
-  region clicked and could let the double-click ignore right-clicks that land on UI
-  frames.
+- **Client APIs not used yet.** Both games have them, and each needs a check in the
+  client before it replaces something that works. `C_LootFrame.TryAutoLoot()` is the
+  client's own loot-all and could replace the reverse `LootSlot()` loop.
+  `C_CVar.SetTempCVar` gives self-reverting CVar overrides, for CVars that aren't
+  secure; `autoLootDefault` is not, so it would make the auto-loot fallback safe.
+  `GLOBAL_REGION_MOUSE_DOWN` fires with the region clicked and could let the
+  double-click ignore right-clicks that land on UI frames.

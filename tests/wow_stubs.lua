@@ -213,7 +213,7 @@ function M.install()
 
   _G.C_Map = { GetBestMapForUnit = function() return M.mapID end }
 
-  -- Models the 12.1.5 / 12.1.7 client: the spell name comes from C_Spell alone. The legacy
+  -- Models the 12.x client: the spell name comes from C_Spell alone. The legacy
   -- global GetSpellInfo went with the 11.x deprecation shims, so it is nil here exactly as
   -- in-game -- the suite must prove the resolver never falls back to it.
   -- A description the client hasn't loaded reads as "" (never nil for a real spell), and
@@ -237,7 +237,7 @@ function M.install()
     if not s then return nil end
     return "tex", s.name, s.quantity, nil, s.quality
   end
-  -- Models the 12.1.5 / 12.1.7 client: the item deprecation shims are gone, so only the
+  -- Models the client since 12.1.5: the item deprecation shims are gone, so only the
   -- C_Item namespace resolves an item link -- the suite must prove Core never calls the
   -- legacy global GetItemInfoInstant (nil here, exactly as in-game).
   _G.C_Item = { GetItemInfoInstant = function(link) return M.lootLinkToItem[link] end }
