@@ -46,6 +46,7 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
 - **Cast your way.** A keybind, the classic double-right-click on the water, both, or
   off (the default). Pick a mode in the options; casting runs through Blizzard's
   standard secure bindings.
+- **WoW: Forever too.** The same tracking, auto-loot, sessions and alerts.
 
 The stats window opens with `/ft` or from the minimap's addon drawer: left-click for
 the window, right-click for options. Prefer a dedicated minimap button? Turn it on in

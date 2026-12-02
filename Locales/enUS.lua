@@ -42,6 +42,7 @@ L["BTN_NEW_SESSION"] = "New session"  -- resets the session; asks first (the pop
 L["POPUP_NEW_SESSION"] = "Start a new session? This clears the current session's catches and timer. Your lifetime history is kept."
 
 L["SCOPE_WARBAND"] = "Warband" -- the all-characters entry in the Lifetime view's character list
+L["SCOPE_ACCOUNT"] = "Account" -- the same entry in WoW: Forever, which has no Warbands
 
 L["BADGE_SPECIAL_POOL"] = "Special pool" -- small tag beside the location name
 

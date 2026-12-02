@@ -3,7 +3,7 @@
 A lightweight World of Warcraft fishing addon. It **tracks every fish by where you caught
 it**, **loots the bobber for you**, and lets you **double-right-click to cast**. With
 **Auctionator** installed, it also shows what your session's catch is worth, live, while
-you fish.
+you fish. For Retail and WoW: Forever.
 
 **Get it on [CurseForge](https://www.curseforge.com/wow/addons/fish-tips) or
 [Wago](https://addons.wago.io/addons/fish-tips).**
@@ -55,10 +55,14 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
   fish, its row gets a quiet **New!** tag.
 - **Casting your way.** A keybind, the classic double-right-click on the water, both, or
   neither.
+- **Retail and WoW: Forever.** The same tracking, looting, sessions, alerts and casting.
 
 Out of the box, tracking, auto-loot, catch ranks, rare-catch alerts and gold values are
 on (gold values only show with Auctionator installed). Casting, high-value alerts, the
 rank-up sound and the minimap button are off until you turn them on.
+
+**In WoW: Forever** values are shown in gold, silver and copper, since a fish there sells 
+for silver. Equip your fishing pole before you cast, as the game requires.
 
 ## Installation
 
@@ -71,6 +75,7 @@ To install by hand:
 2. Put the folder in your AddOns directory so it sits at:
    - **Windows:** `World of Warcraft\_retail_\Interface\AddOns\FishTips\`
    - **macOS:** `World of Warcraft/_retail_/Interface/AddOns/FishTips/`
+   - **WoW: Forever:** the same path, with `_forever_` in place of `_retail_`.
 3. The folder name must be **`FishTips`**.
 4. Restart WoW and make sure **Fish & Tips** is enabled in the AddOns list on the
    character-select screen.
@@ -98,8 +103,8 @@ too:
 | `/ft alerts rare\|epic` | The quality that triggers an alert |
 | `/ft alerts value on\|off` | High-value alerts (needs Auctionator) |
 | `/ft alerts value <gold>` | The gold amount that triggers one, from 10 to 1000 |
-| `/ft alerts rank on\|off` | A sound when a fish reaches a new catch rank |
-| `/ft score on\|off` | Catch ranks and Anglin' Scores in the window |
+| `/ft alerts rank on\|off` | A sound when a fish reaches a new catch rank (Retail) |
+| `/ft score on\|off` | Catch ranks and Anglin' Scores in the window (Retail) |
 | `/ft junk on\|off` | Show gray junk in the list and totals |
 | `/ft junksort on\|off` | Keep junk at the bottom of the list |
 | `/ft icons on\|off` | Item icons in the catch list |

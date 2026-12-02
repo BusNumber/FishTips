@@ -5,7 +5,8 @@ WoW API facts the implementation is built around. Read it before changing behavi
 several "obvious simplifications" are addressed here. Setup, tests and the in-game smoke
 pass are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Fish & Tips is retail only (Midnight, 12.1.x).
+Fish & Tips runs in Retail (currently Midnight, 12.x) and in WoW: Forever.
+[Game versions](#game-versions) lists what differs in Forever.
 
 ## Why this addon exists
 
@@ -35,6 +36,46 @@ players who prefer clicking the water over soft-targeting.
   protected action: it can be called from the ordinary loot-event handler, because the
   bobber click that opened the window is the hardware event. It still can't run on a
   timer, since there is no loot window without the player's click.
+
+## Game versions
+
+Everything in this document holds in both games. Forever differs as follows; each
+difference is stated here once, and the sections below point back instead of repeating
+it.
+
+- **Characters have a first name and a surname, and no realm.** The character selector
+  shows the first name, the way it drops the realm in Retail. Two characters sharing a
+  first name read the same there, while their histories stay apart.
+- **A surname can be missing.** Some regions have none. Such a character is tracked
+  under its first name. If a later login reports a surname, that history moves to the
+  full name, but only on proof that it is the same character (see
+  [Saved data](#saved-data)). Without proof the two stay separate: a history merged by
+  mistake could not be taken apart again, while a split one still adds up in the total.
+- **The all-characters rollup is called Account.** Forever has no Warbands. It sums
+  every character, whatever its ruleset: a catch is history, not an item that would
+  have to be reachable.
+- **There is no Anglin' Score.** The fish that carry one, and their Fishing Journal
+  entries, don't exist there. Nothing is read, the two score options are not shown, and
+  `/ft score` and `/ft alerts rank` are not commands. The stored settings are left as
+  they are, since nothing reads them.
+- **Prices go down to the copper.** A fish there sells for silver, and a figure floored
+  to whole gold would read zero on nearly every row. A denomination that is zero is
+  left out, as in the game's own money text.
+- **A fishing pole has to be equipped to cast.** That is the game's rule, and the game
+  says so when a cast fails for it. The addon doesn't equip one.
+
+Considered and rejected:
+
+- **A separate Forever edition.** The two games share every rule but the differences
+  above, and two copies of the tracking and session code is how they would start to
+  disagree.
+- **Marking the saved data with the game that wrote it.** Each game keeps its own saved
+  data, in its own game folder, and their character keys can't be confused: a Retail
+  key always has a hyphen and a Forever key never does. A file copied across by hand
+  adds characters to the list. It corrupts nothing, and those catches are still the
+  player's history.
+- **Moving a first-name history on the name alone.** "Bob" and "Bob Smith" can be two
+  characters.
 
 ## Design principles
 
@@ -73,6 +114,10 @@ These hold across every feature. A change that breaks one needs a reason written
   by a running timer or a zone event. The session pause is the one deliberate timer.
 - **Binding code is isolated.** Everything that touches secure bindings lives in
   `Casting.lua`, away from the data logic, to contain taint.
+- **One codebase for every supported game.** A difference between Retail and Forever is
+  a guarded branch inside the existing files, never a second copy of anything. Only the
+  data layer knows which game it is; the other files ask it what this game has (see
+  [Game versions](#game-versions)).
 
 ## Features
 
@@ -175,7 +220,8 @@ default, and the overlay renders only when Auctionator is installed. It shows, f
 
 Decisions:
 
-- Prices are floored to whole gold.
+- Prices are floored to whole gold. (Forever shows them to the copper; see
+  [Game versions](#game-versions).)
 - The rate is session value over active time, the same clock as fish per hour, so a
   break doesn't decay it. Before the first cast the parenthetical isn't shown: there is
   no rate yet.
@@ -304,7 +350,8 @@ high-value checkbox itself stays top-level, like the price overlay's.
 The game gives each of Midnight's fish a catch rank and an Anglin' Score, shared by the
 Warband, and shows them only inside the Fishing Journal. It announces nothing when a
 catch improves one. `anglinScore` (default on) brings both into the window, so the
-journal doesn't have to be opened after every catch:
+journal doesn't have to be opened after every catch. (Retail only; see
+[Game versions](#game-versions).)
 
 - **On the row**, in both views: the rank, as the game's own word in the game's own rank
   color, and the score. They sit on the bar line, so the name line keeps all its room
@@ -396,6 +443,7 @@ function in `Core.lua`.
 | `ns.GetSessionItems(scope)` | The whole session's catch list, merged across locations. Rows carry `isNew`. |
 | `ns.GetSessionScope()`, `ns.IsSessionIdle()` | Which scope owns the live session, and whether it is paused right now. |
 | `ns.PricingActive()`, `ns.GetItemPrice(id)`, `ns.GetSessionValue()`, `ns.GetSessionValueRate()` | The price overlay's data, in copper, or nil when unavailable. |
+| `ns.MoneyParts(copper)` | A copper amount as the gold, silver and copper to show, zero denominations left out. |
 | `ns.HasFishScore(id)`, `ns.GetFishScore(id, withGain)`, `ns.GetScoreTotal()`, `ns.ScoreTooltipLines(id)` | A fish's Anglin' Score, catch rank and session gain, the Warband total with its goal, and a row's tooltip lines. Nothing for a fish without a score, or with the setting off. |
 
 The write path feeds the same store: `ns.RecordCast()` (which also judges the session
@@ -419,6 +467,9 @@ Contracts worth knowing:
 - Catch rows carry no score fields. The window asks the score seams per row, as it does
   for prices, and the wording of everything it then shows (the row label, the tooltip
   lines, the rank-up chat line) is composed in `Score.lua`, where the suite can check it.
+- Which game is running is decided once, in `Core.lua`, and never leaves that file. The
+  other files read what the game has: `ns.HAS_ANGLIN_SCORE`, and `ns.PRICE_DETAIL` for
+  how fine a price is shown.
 
 ### Rendering
 
@@ -510,7 +561,8 @@ FishTipsDB = {
   addonVersion = "<TOC version string>",        -- write-only diagnostic, never read
   settings = { ... },                           -- account-wide: behavior + display
   chars = {
-    ["Name-NormalizedRealm"] = {
+    ["Name-NormalizedRealm"] = {        -- in Forever "First Surname", or "First" alone
+      guid = <the player's GUID>,       -- Forever only, on a first-name-only entry
       lifetime = {
         casts = <n>,                    -- cast counter lives at the bucket root only
         zones = {
@@ -540,6 +592,16 @@ FishTipsDB = {
   lazily at first use, because the normalized realm isn't reliable at `ADDON_LOADED`.
   Same-named characters on different realms stay distinct in the data. Display names
   drop the realm.
+- **Character key in Forever:** the full name, `First Surname`. `UnitName("player")`
+  returns the surname as its second value, and the realm functions return an empty
+  string. A character that reports no surname has no key until the world is entered.
+  From then on its first name is used as a guess: it answers reads, is checked again at
+  every call, and becomes the key only when something is written under it. A surname
+  that arrives late therefore leaves nothing filed under the first name.
+- **`guid`** is stored on an entry written under a first name alone, and is the
+  player's own GUID. At a login where the full name is known, a first-name entry with
+  the same GUID is renamed to the full name, unless a full-name entry already exists.
+  Two entries are never summed into one.
 - **`name`, `quality` and `link`** are stored with the first record of an item and
   backfilled if an earlier record lacked them, so display never has to re-scan. A name
   still missing at render time is parsed from the stored link.
@@ -550,7 +612,9 @@ FishTipsDB = {
   Anglin' Score points each fish gained this session, by item ID). It is disposable: restore
   sanitizes the shape and discards anything malformed, and a future shape change may
   simply drop old snapshots. Only the current character's snapshot is loaded, so the
-  Warband session view sees exactly one live session.
+  Warband session view sees exactly one live session. It is restored the first time the
+  character's key is known, not at a fixed login event, so a key that arrives late
+  can't let a cast start a fresh session over the saved one.
 - **`mapID`** is the raw `C_Map.GetBestMapForUnit("player")` at catch time, possibly a
   micro or floor map (caves and city districts have their own IDs), deliberately not
   normalized at write time and never overwritten with nil. Nothing reads it yet. It is
@@ -579,8 +643,22 @@ FishTipsDB = {
 ## WoW API notes
 
 Facts about the current API surface that explain why the code looks the way it does. The
-TOC lists Interface `120105` and `120107`, so one build serves patches 12.1.5 and
-12.1.7.
+TOC lists Interface `120105`, `120107` and `16001`, so one build serves Retail patches
+12.1.5 and 12.1.7 and WoW: Forever.
+
+### WoW: Forever
+
+Forever (client 1.60.1) is built on the Retail 12.1.5 codebase, and its API lists hold
+every function, event and template the addon uses.
+
+- `WOW_PROJECT_ID` is 18 there and 1 on Retail. The constant for Forever's value,
+  `WOW_PROJECT_CAMELOT`, is defined on that client only, so the test for it carries the
+  number as a fallback.
+- `UnitName("player")` returns the surname as a second value. `GetNormalizedRealmName()`
+  returns an empty string, which is truthy in Lua, so a plain "is there a realm" test
+  passes there.
+- The surname is optional in Blizzard's own name helpers.
+- Neither the Midnight fish nor their Fishing Journal spells are in its data.
 
 ### Casting mechanics
 
@@ -641,6 +719,8 @@ That resolves the spell the same way a `/cast Fishing` macro does.
 - A cast fires two spells: **131476**, the one the player casts, triggers **131474**,
   the channel. Detection matches either ID or the spell name, so a pole-override variant
   still registers.
+- Forever has neither ID. Its Fishing spells are the classic ranks (7620, 7731, 7732
+  and 18248), all under the one name, so there the name is what recognizes a cast.
 - The name comes from one resolver, `ns.FishingSpellName()`, shared with the cast. It
   asks `C_Spell.GetSpellName` for 7620, 131474 and 131476 in turn and remembers only a
   successful answer. The plain "Fishing" fallback is never remembered, so an unlucky
@@ -721,8 +801,10 @@ test suite never loads. The test stubs model a client without the legacy globals
 `C_Secrets` (new in 12.0) restricts combat-sensitive unit data on tainted code paths.
 12.1.0 extended it to aura data and unit identity, and 12.1.7 obfuscates creature and
 object GUIDs. None of this touches loot, containers, CVars, zones or the cast, so the
-addon is unaffected. It stores no GUIDs. The Fishing Journal's texts are read through a
-guard all the same: a value the client marks secret is treated as not loaded.
+addon is unaffected. The only GUID it stores is the player's own, on a Forever entry
+filed under a first name alone (see [Saved data](#saved-data)). The Fishing Journal's
+texts and that GUID are read through a guard all the same: a value the client marks
+secret is treated as absent.
 
 ### Fishing Journal and the Anglin' Score
 
@@ -817,11 +899,18 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   that it was considered and rejected.
 - **Fishing-skill display.** The API is awkward (see
   [Fishing detection](#fishing-detection)). 12.1.7 adds `C_SkillInfo.GetSkillLineInfo`;
-  whether it returns Fishing on retail is an open question.
+  whether it returns Fishing on retail is an open question. Forever has the function
+  too, and is where the display would matter most: skill runs from 1 to 300 there and
+  decides what a water gives up.
 - **Legacy data importer.** Reading an older catch-tracker's saved data was cut from the
   first release: those trackers are largely unmaintained and their users have moved on.
 - **Lures, gear and sound.** Auto-applying the best lure (as a prompt, never silently),
-  a one-click gear swap, and enhanced sound while fishing.
+  a one-click gear swap, and enhanced sound while fishing. In Forever a pole has to be
+  equipped and lures raise skill, so a gear swap and a lure prompt would earn the most
+  there, and the double-click could arm only with a pole equipped.
+- **A high-value alert scale for Forever.** The threshold runs from 10 to 1000 gold, a
+  range few fish there reach. The session summary's whole-gold figure is in the same
+  position.
 - **More gold analytics.** Gold per hour by zone, and lifetime gold, on top of the
   session overlay.
 - **Session history.** A closed session is discarded once fishing resumes; only its chat
@@ -850,7 +939,8 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   real use then, too.
 - **Customizable themes.** The theme engine is in place behind `ApplyTheme`. Exposing a
   chooser needs no data-layer change.
-- **APIs new in 12.1.7.** None is used, because all are absent on 12.1.5.
+- **APIs new in 12.1.7.** None is used, because all are absent on 12.1.5. (Forever has
+  them.)
   `C_LootFrame.TryAutoLoot()` is the client's own loot-all and could replace the reverse
   `LootSlot()` loop. `C_CVar.SetTempCVar` gives self-reverting CVar overrides, which
   would make the auto-loot fallback safe. `GLOBAL_REGION_MOUSE_DOWN` fires with the

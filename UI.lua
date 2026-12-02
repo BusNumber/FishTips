@@ -266,7 +266,8 @@ local function catchesStr(n) return ns.Plural(n, L.CATCHES_ONE, L.CATCHES_MANY) 
 local fmtNum = ns.FormatNumber
 
 -- Money string. Auctionator prices come in copper; precision is the `priceDetail` setting:
--- "gold" (floor to whole gold), "goldsilver", or "all". nil copper => "?" (no price data).
+-- "gold" (floor to whole gold), "goldsilver", or "all" (every denomination that isn't
+-- zero, split by ns.MoneyParts). nil copper => "?" (no price data).
 local GOLD_ICON   = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
 local SILVER_ICON = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t"
 local COPPER_ICON = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t"
@@ -283,8 +284,11 @@ local function goldStr(copper)
   if detail == "goldsilver" then
     return fmtNum(g) .. GOLD_ICON .. " " .. silver .. SILVER_ICON
   end
-  return fmtNum(g) .. GOLD_ICON .. " " .. silver .. SILVER_ICON
-       .. " " .. (copper % 100) .. COPPER_ICON
+  local gold, silverPart, copperPart = ns.MoneyParts(copper)
+  local out = gold and (fmtNum(gold) .. GOLD_ICON) or nil
+  if silverPart then out = (out and out .. " " or "") .. silverPart .. SILVER_ICON end
+  if copperPart then out = (out and out .. " " or "") .. copperPart .. COPPER_ICON end
+  return out
 end
 
 -- The footer/compact right block: session value + gold-per-hour pair, "N icon (M icon/hr)".

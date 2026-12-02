@@ -24,7 +24,8 @@ to be original work will be declined.
    ```
 
    The folder (or symlink) name must be exactly **`FishTips`**, matching the `.toc` base
-   name.
+   name. WoW: Forever's folder is `_forever_/Interface/AddOns`; link the clone there as
+   well to test in that game.
 2. Turn on Lua error display in-game: `/console scriptErrors 1`.
 3. After editing files, `/reload` picks up the changes.
 
@@ -37,7 +38,7 @@ A few dev-only commands help you work without fishing for an hour.
 | `/ft alerttest` | Plays the alert sound and prints both chat-line shapes without fishing. It previews delivery only, so it ignores the alert settings. |
 | `/ft alertall` | Makes every recorded catch alert through the real loot pipeline. In memory only: it clears at logout or `/reload`. It lowers the quality threshold but doesn't bypass the **Alert on rare catches** checkbox. |
 | `/ft locale <code>` | Shows the addon in another registered language after a `/reload`, whatever the client's language. `/ft locale default` returns to the normal order, and bare `/ft locale` lists what is registered. |
-| `/ft scoredebug` | Prints what the Fishing Journal's text says for every scoring fish and for the total, with color codes visible, next to what the addon read from it. While on, it also logs the events that make it re-read a fish. The first thing to look at when a rank or score seems wrong. |
+| `/ft scoredebug` | Prints what the Fishing Journal's text says for every scoring fish and for the total, with color codes visible, next to what the addon read from it. While on, it also logs the events that make it re-read a fish. The first thing to look at when a rank or score seems wrong. Retail only: WoW: Forever has no Anglin' Score, and the command doesn't exist there. |
 
 ## Code conventions
 
@@ -46,6 +47,11 @@ A few dev-only commands help you work without fishing for an hour.
   data layer (`Core.lua`, `Score.lua`) behind its seams; `UI.lua` reads only through
   those seams.
 - Binding code stays in `Casting.lua`, to contain taint.
+- One codebase runs in Retail and in WoW: Forever. A difference between the two is a
+  guarded branch in the existing files, never a second copy of anything. Only `Core.lua`
+  knows which game it is; the other files read what it exports about the game
+  (`ns.HAS_ANGLIN_SCORE`, `ns.PRICE_DETAIL`). A function that exists in only one of the
+  games is checked for before it is called.
 - Display text never goes inline. Every string the addon shows is a key in
   `Locales/enUS.lua`, read as `L.KEY` and never as `L[expr]` (the test suite checks keys
   by scanning the source).
@@ -73,7 +79,9 @@ CI runs all three on every push and pull request.
 The suite loads the real `Locale.lua`, `Locales/enUS.lua`, `Core.lua`, `Score.lua` and
 `Settings.lua` (it reads the list from the TOC) against small WoW API stubs in
 `tests/wow_stubs.lua`,
-then drives real game events through the addon's own handlers. It asserts the invariants
+then drives real game events through the addon's own handlers. Each test boots a fresh
+addon world: Retail by default, WoW: Forever when its setup hook calls `stubs.forever()`
+(the suite's `loadForever` helper does that and enters the world). It asserts the invariants
 DESIGN.md promises: the Warband total is the sum of the characters, each loot window is
 recorded once, the junk filter agrees across every seam, the session rules, the alert
 gates, the pricing math, how the Fishing Journal's text is read, and the string table.
@@ -81,7 +89,8 @@ gates, the pricing math, how the Fishing Journal's text is read, and the string 
 `UI.lua` and `Casting.lua` are not loaded. Rendering and secure bindings can't be
 stubbed in a meaningful way, so anything about them is checked in the game.
 
-- **Changing data-layer behavior? Add a test.**
+- **Changing data-layer behavior? Add a test.** If both games share the behavior, add
+  one in a WoW: Forever world too, next to the Retail behavior it must leave alone.
 - **Adding display text? Add a key to `Locales/enUS.lua`.** The suite fails until the
   code reads the key, and a key nothing reads fails too.
 - **Using a WoW global?** Lint fails on any that isn't whitelisted in `.luacheckrc`.
@@ -181,6 +190,10 @@ touch what you changed, with script errors on, and say in the PR what you checke
       installed, in the Session view. Without it there are no errors.
 - [ ] **Anglin' Score.** A fish with a catch rank shows it with its score, the Warband
       total sits above the footer, and with **Show Anglin' Score** off none of it shows.
+- [ ] **WoW: Forever.** Run the pass on that client too, with a fishing pole equipped
+      and without the Anglin' Score line. The character list shows first names and ends
+      with **Account**, prices read in silver and copper, and the options have no
+      Anglin' Score section.
 
 If you have two characters with catches, also check that the Warband total equals their
 sum.

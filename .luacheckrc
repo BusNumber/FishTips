@@ -22,6 +22,10 @@ read_globals = {
   "SetOverrideBindingClick", "SetOverrideBindingSpell", "ClearOverrideBindings",
   "GetBindingKey", "IsMouseButtonDown",
   "GetRealZoneText", "GetSubZoneText", "UnitName", "GetNormalizedRealmName",
+  -- Which game is running: WOW_PROJECT_CAMELOT is WoW: Forever's value for the ID, and is
+  -- defined on that client only.
+  "WOW_PROJECT_ID", "WOW_PROJECT_CAMELOT",
+  "UnitGUID",  -- the player's own, as proof that a first-name-only entry is this character's
   "C_Map", "C_AddOns", "C_Spell",
   "GetNumLootItems", "GetLootSlotLink", "GetLootSlotInfo", "LootSlot", "IsFishingLoot",
   -- Deliberately NOT listed: the legacy item/currency/sound globals 12.1.5 removed with the

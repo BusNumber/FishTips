@@ -189,7 +189,9 @@ local DEMO = {
 }
 
 -- Read live, like autoLoot. nil settings (before InitSettings) mean the default: on.
+-- In a game without Anglin' Scores there is nothing to read, whatever the setting says.
 local function enabled()
+  if not ns.HAS_ANGLIN_SCORE then return false end
   local s = ns.GetSettings and ns.GetSettings()
   return s == nil or s.anglinScore ~= false
 end
@@ -283,8 +285,10 @@ end
 -- Asks the client for every journal text, once per login, and reads whatever it
 -- already has. Lazy: nothing is requested, and no event is listened to, until the
 -- first cast or the first time a score is asked for. True when something was read.
+-- Never in a game without Anglin' Scores: the journal's entries don't exist there, and
+-- the dev command reaches this without going through enabled().
 local function load()
-  if loading then return false end
+  if loading or not ns.HAS_ANGLIN_SCORE then return false end
   loading = true
   frame:RegisterEvent("SPELL_TEXT_UPDATE")
   frame:RegisterEvent("SPELL_DATA_LOAD_RESULT")

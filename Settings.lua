@@ -99,10 +99,12 @@ local function applyDefaults(s)
   if type(s.sortJunkLast) ~= "boolean" then s.sortJunkLast = DEFAULTS.sortJunkLast end
   if type(s.listIcons) ~= "boolean" then s.listIcons = DEFAULTS.listIcons end
   if type(s.auctionatorPrices) ~= "boolean" then s.auctionatorPrices = DEFAULTS.auctionatorPrices end
-  -- The precision picker isn't shipped yet (its options control is hidden), so pin everyone to
-  -- gold for now. Restore the validation clamp below when the dropdown is re-enabled:
+  -- The precision picker isn't shipped yet (its options control is hidden), so everyone is
+  -- pinned to the game's own precision for now: whole gold, or down to the copper where
+  -- a fish sells for silver. Restore the validation clamp below when the dropdown is
+  -- re-enabled:
   --   if s.priceDetail ~= "gold" and ~= "goldsilver" and ~= "all" then s.priceDetail = "goldsilver" end
-  s.priceDetail = "gold"
+  s.priceDetail = ns.PRICE_DETAIL or "gold"
   if type(s.locale) ~= "string" or s.locale == "" then s.locale = nil end
   s.doubleClickCast = nil  -- obsolete: replaced by castMode
 end
@@ -241,19 +243,23 @@ function RegisterPanel()
   valueGoldInit:SetParentInitializer(valueInit, function() return settings.valueAlerts end)
 
   -- Anglin' Score -------------------------------------------------------------------------
-  layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.HEADER_SCORE))
-  local scoreInit = Settings.CreateCheckbox(category, Register("anglinScore", L.OPT_SCORE),
-    L.OPT_SCORE_TIP)
-  -- Off must take effect at once: Score.lua stops listening and forgets what it read.
-  Settings.SetOnValueChangedCallback(addonName .. "_anglinScore", function()
-    if ns.ScoreSettingChanged then ns.ScoreSettingChanged() end
-  end)
-  -- Off by default: the sound is the rare-catch fanfare, and a rank-up matters to fewer
-  -- players than a rare catch does. The rank-up's chat line prints either way.
-  local rankSoundInit = Settings.CreateCheckbox(category, Register("rankSound", L.OPT_RANK_SOUND),
-    L.OPT_RANK_SOUND_TIP)
-  -- A real dependency: a rank-up is only known while scores are being read.
-  rankSoundInit:SetParentInitializer(scoreInit, function() return settings.anglinScore end)
+  -- Only in a game that has it: a section whose two controls could do nothing is not
+  -- built. Their stored values are left as they are; nothing reads them there.
+  if ns.HAS_ANGLIN_SCORE then
+    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.HEADER_SCORE))
+    local scoreInit = Settings.CreateCheckbox(category, Register("anglinScore", L.OPT_SCORE),
+      L.OPT_SCORE_TIP)
+    -- Off must take effect at once: Score.lua stops listening and forgets what it read.
+    Settings.SetOnValueChangedCallback(addonName .. "_anglinScore", function()
+      if ns.ScoreSettingChanged then ns.ScoreSettingChanged() end
+    end)
+    -- Off by default: the sound is the rare-catch fanfare, and a rank-up matters to fewer
+    -- players than a rare catch does. The rank-up's chat line prints either way.
+    local rankSoundInit = Settings.CreateCheckbox(category, Register("rankSound", L.OPT_RANK_SOUND),
+      L.OPT_RANK_SOUND_TIP)
+    -- A real dependency: a rank-up is only known while scores are being read.
+    rankSoundInit:SetParentInitializer(scoreInit, function() return settings.anglinScore end)
+  end
 
   -- Sessions ------------------------------------------------------------------------------
   -- Session boundaries and the clock are judged live in Core (lazily, at the next cast),
@@ -365,6 +371,9 @@ SLASH_FISHTIPS2 = "/ft"
 SlashCmdList["FISHTIPS"] = function(msg)
   msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
   local cmd, rest = msg:match("^(%S*)%s*(.-)$")
+  -- The score commands exist only in a game that has Anglin' Scores. Elsewhere they are
+  -- unknown words: they fall through to the usage line, which doesn't list them.
+  local hasScore = ns.HAS_ANGLIN_SCORE
 
   if cmd == "" then
     if ns.UI and ns.UI.Toggle then ns.UI.Toggle() end
@@ -424,7 +433,7 @@ SlashCmdList["FISHTIPS"] = function(msg)
           .. (settings.valueAlerts and "on" or "off")
           .. ", " .. (settings.alertValueGold or 100) .. "g)")
       end
-    elseif sub == "rank" then
+    elseif sub == "rank" and hasScore then
       if arg == "on" or arg == "off" then
         settings.rankSound = (arg == "on")
         say(L.CHAT_SET_RANK_SOUND:format(arg))
@@ -432,14 +441,14 @@ SlashCmdList["FISHTIPS"] = function(msg)
         say("alerts rank: on | off  (currently " .. (settings.rankSound and "on" or "off") .. ")")
       end
     else
-      say("alerts: on | off | rare | epic | value ... | rank ...  (currently "
+      say("alerts: on | off | rare | epic | value ..." .. (hasScore and " | rank ..." or "") .. "  (currently "
         .. (settings.catchAlerts ~= false and "on" or "off")
         .. ", " .. (settings.alertQuality or "rare")
         .. "; value " .. (settings.valueAlerts and "on" or "off")
         .. ", " .. (settings.alertValueGold or 100) .. "g"
-        .. "; rank sound " .. (settings.rankSound and "on" or "off") .. ")")
+        .. (hasScore and ("; rank sound " .. (settings.rankSound and "on" or "off")) or "") .. ")")
     end
-  elseif cmd == "score" then
+  elseif cmd == "score" and hasScore then
     if rest == "on" or rest == "off" then
       settings.anglinScore = (rest == "on")
       if ns.ScoreSettingChanged then ns.ScoreSettingChanged() end
@@ -447,7 +456,7 @@ SlashCmdList["FISHTIPS"] = function(msg)
     else
       say("score: on | off  (currently " .. (settings.anglinScore ~= false and "on" or "off") .. ")")
     end
-  elseif cmd == "scoredebug" then
+  elseif cmd == "scoredebug" and hasScore then
     -- Dev-only (like castdebug): what the Fishing Journal's text says and how it was read.
     if ns.ScoreDebug then ns.ScoreDebug() end
   elseif cmd == "alerttest" then
@@ -544,6 +553,8 @@ SlashCmdList["FISHTIPS"] = function(msg)
     if ns.SetDemo then ns.SetDemo(on) end
     say("demo data " .. (on and "on." or "off."))
   else
-    say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  alerts rank on|off  |  score on|off  |  junk on|off  |  junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off")
+    say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  "
+      .. (hasScore and "alerts rank on|off  |  score on|off  |  " or "")
+      .. "junk on|off  |  junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off")
   end
 end

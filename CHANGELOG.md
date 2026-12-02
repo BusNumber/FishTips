@@ -9,6 +9,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Support for **WoW: Forever**.
 - **Anglin' Score and catch ranks.** Every fish with a catch rank now shows its rank and
   Anglin' Score right in the catch list, together with your Warband's total toward the
   Briny Best, so you can see where you stand without opening the Fishing Journal. You can

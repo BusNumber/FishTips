@@ -7,6 +7,23 @@ local addonName, ns = ...
 
 local DB_VERSION = 1
 
+-- Which game this is. Retail and WoW: Forever run these same files, and this flag is the
+-- only place the difference is decided. It never leaves this file: the other files read
+-- the capability seams just below (what this game has), never the game itself. Forever's
+-- project constant is defined on that client only, so the numeric fallback keeps the test
+-- working where the constant is absent (Retail) or is ever renamed, and a client with no
+-- WOW_PROJECT_ID at all compares false.
+local IS_FOREVER = WOW_PROJECT_ID == (WOW_PROJECT_CAMELOT or 18)
+
+-- Capability seams for the other files:
+--   ns.HAS_ANGLIN_SCORE  whether this game has the Fishing Journal's Anglin' Scores and
+--                        catch ranks. Without them Score.lua reads nothing, and the score
+--                        options and commands are not offered.
+--   ns.PRICE_DETAIL      how fine a price is shown: "gold" where a fish sells for gold,
+--                        "all" (down to the copper) where it sells for silver.
+ns.HAS_ANGLIN_SCORE = not IS_FOREVER
+ns.PRICE_DETAIL = IS_FOREVER and "all" or "gold"
+
 -- ---------------------------------------------------------------------------
 -- Refresh notification (data layer -> presentation)
 -- ---------------------------------------------------------------------------
@@ -87,17 +104,60 @@ end
 -- ---------------------------------------------------------------------------
 -- Character identity -- resolved lazily; the normalized realm is unreliable at
 -- ADDON_LOADED, so we wait until PLAYER_LOGIN / first use (PEW-safe).
+--
+-- Retail: "Name-NormalizedRealm". Forever has no realms (the realm functions return an
+-- empty string there) and names a character by first name plus surname, UnitName's
+-- second return: the key is the full name joined by a space, "First Surname".
+--
+-- A Forever character can report no surname (some regions have none). Before
+-- PLAYER_ENTERING_WORLD that means "not known yet" and there is no key. From then on
+-- the first name alone is used, but only as a GUESS: it answers reads, is checked
+-- again at every call, and becomes the character's key only when something is written
+-- under it (see writeKey). A surname that arrives late therefore leaves nothing filed
+-- under the first name, and catch history is never split by a guess.
 -- ---------------------------------------------------------------------------
-local charKey
-function ns.CharKey()
-  if not charKey then
-    local name = UnitName("player")
-    local realm = GetNormalizedRealmName()
-    if name and realm and realm ~= "" then
-      charKey = name .. "-" .. realm
-    end
+local charKey               -- the settled key, memoized; nil while there is none or only a guess
+local enteredWorld = false  -- PLAYER_ENTERING_WORLD has fired at least once
+local keyReady = {}         -- [key] = true once prepareKey has run for it this login
+local prepareKey            -- defined with the session code below
+
+-- A value the client marks secret can't be compared or stored; it is treated as absent.
+local function isSecret(v)
+  return issecretvalue ~= nil and issecretvalue(v)
+end
+
+-- The key as the client reports it right now, and whether it is settled.
+local function reportedKey()
+  if IS_FOREVER then
+    local name, surname = UnitName("player")
+    if not name then return nil end
+    if surname and surname ~= "" then return name .. " " .. surname, true end
+    if enteredWorld then return name, false end
+    return nil
   end
-  return charKey
+  local name = UnitName("player")
+  local realm = GetNormalizedRealmName()
+  if name and realm and realm ~= "" then return name .. "-" .. realm, true end
+  return nil
+end
+
+function ns.CharKey()
+  local key = charKey
+  if not key then
+    local settled
+    key, settled = reportedKey()
+    if not key then return nil end
+    if settled then charKey = key end
+  end
+  if not keyReady[key] then prepareKey(key) end
+  return key
+end
+
+-- What a key shows as: the realm is dropped on Retail and the surname on Forever, so
+-- same-named characters merge in display while their keys stay apart. Character names
+-- contain neither "-" nor a space, so the first segment is exact in both games.
+local function displayName(key)
+  return key:match("^[^%- ]+") or key
 end
 
 -- The scope that owns the live session. Session data is inherently the current
@@ -238,7 +298,7 @@ local function realChars()
   if db and db.chars then
     for key, c in pairs(db.chars) do
       out[key] = {
-        display = key:match("^(.-)%-") or key,
+        display = displayName(key),
         lifetime = c.lifetime,
         session = realSession[key],
       }
@@ -248,7 +308,7 @@ local function realChars()
   if me and not out[me] then
     local life = db and db.chars and db.chars[me] and db.chars[me].lifetime
     out[me] = {
-      display = me:match("^(.-)%-") or me,
+      display = displayName(me),
       lifetime = life or { casts = 0, zones = {} },
       session = realSession[me],
     }
@@ -336,7 +396,8 @@ function ns.GetScopes()
     list[#list + 1] = { key = key, name = c.display or key }
   end
   table.sort(list, function(a, b) return a.name < b.name end)
-  list[#list + 1] = { key = "account", name = ns.L.SCOPE_WARBAND }
+  -- The all-characters entry, under the game's own word for the account's characters.
+  list[#list + 1] = { key = "account", name = IS_FOREVER and ns.L.SCOPE_ACCOUNT or ns.L.SCOPE_WARBAND }
   return list
 end
 
@@ -578,6 +639,22 @@ function ns.GetSessionValueRate()
   return math.floor(v / (e / 3600) + 0.5)
 end
 
+-- A copper amount as the gold, silver and copper to show, for the price precision that
+-- goes down to the copper (ns.PRICE_DETAIL "all"). A denomination that is zero comes
+-- back nil and is left out, the way the game's own money text reads ("1g 20c", "3s");
+-- an amount of nothing is 0 copper, so there is always something to show. nil in, nil
+-- out: no price is not a price of zero. The arithmetic lives here, where the suite can
+-- check it; the window only adds the coin icons.
+function ns.MoneyParts(copper)
+  if type(copper) ~= "number" then return nil end
+  copper = math.floor(copper)
+  if copper <= 0 then return nil, nil, 0 end
+  local gold = math.floor(copper / 10000)
+  local silver = math.floor((copper % 10000) / 100)
+  local rest = copper % 100
+  return gold > 0 and gold or nil, silver > 0 and silver or nil, rest > 0 and rest or nil
+end
+
 -- ---------------------------------------------------------------------------
 -- Demo provider -- the mock dataset from the UI concepts. Dev-gated by
 -- `/fishtips demo`; clearly separated from the real DB and never written to it.
@@ -665,16 +742,21 @@ ns.demo = {
 -- Casting.lua casts it BY NAME through the secure binding system (SetOverrideBindingSpell)
 -- -- CastSpellByID/Name silently no-op for this profession spell on 12.0 -- and detection
 -- matches either id (or the shared localized name, for pole-override variants).
-local FISHING_SPELL_ID = 131476    -- the spell the player casts
-local FISHING_CHANNEL_ID = 131474  -- triggered channel; also matched for detection
-local FISHING_BASE_ID = 7620       -- classic base "Fishing" skill; most reliable name source
+--
+-- Forever has neither of those two IDs. Its Fishing spells are the classic ranks (7620,
+-- 7731, 7732, 18248), all carrying the one name, so there the name comparison is what
+-- recognizes a cast, and 7620 is what supplies the name. /ft castdebug prints the ID a
+-- real cast uses.
+local FISHING_SPELL_ID = 131476    -- the spell the player casts (Retail)
+local FISHING_CHANNEL_ID = 131474  -- triggered channel; also matched for detection (Retail)
+local FISHING_BASE_ID = 7620       -- classic base "Fishing" skill, in both games; most reliable name source
 
 -- The localized Fishing name -- the ONE resolver for both detection (here) and the cast
 -- (Casting.lua override-binds the key to cast by this name, like `/cast Fishing`).
 -- Memoized only on a SUCCESSFUL lookup: the non-localized "Fishing" literal is returned
 -- per-call and never cached, so an early nil lookup can't poison the name for the whole
 -- session (on a non-English client a cached literal would silently break the cast).
--- C_Spell.GetSpellName is native on every 12.x client; the legacy GetSpellInfo global went
+-- C_Spell.GetSpellName is native on every supported client; the legacy GetSpellInfo global went
 -- with the 11.x deprecation shims, so there is no fallback to it (lint rejects the name).
 local fishingName
 function ns.FishingSpellName()
@@ -800,8 +882,29 @@ local function summarizeSession(sess, elapsed)
   print("|cffffd36eFish & Tips|r: " .. line)
 end
 
-function ns.RecordCast()
+-- The key a write files under. Where the key is still a first-name guess (see the
+-- character-identity notes), this is the moment it becomes the character's own: it is
+-- settled for the rest of the login, and its entry is marked with the player's GUID --
+-- the proof prepareKey needs to move that entry to the full name, should a later login
+-- report a surname.
+local function writeKey()
   local key = ns.CharKey()
+  if key and not charKey then
+    charKey = key
+    local db = ns.db
+    local guid = UnitGUID and UnitGUID("player")
+    if db and guid ~= nil and not isSecret(guid) then
+      db.chars = db.chars or {}
+      local c = db.chars[key]
+      if not c then c = {}; db.chars[key] = c end
+      c.guid = guid
+    end
+  end
+  return key
+end
+
+function ns.RecordCast()
+  local key = writeKey()
   if not key then return end
   local life = lifetimeOf(key)
   if life then life.casts = (life.casts or 0) + 1 end
@@ -854,7 +957,7 @@ end
 -- How much each fish's Anglin' Score rose this session (Score.lua notices the rises).
 -- Kept in the session bucket, so the marker survives /reload and ends with the session.
 function ns.NoteScoreGain(itemID, gain)
-  local key = ns.CharKey()
+  local key = writeKey()
   if not key then return end
   local sess = sessionOf(key)
   sess.scoreGain = sess.scoreGain or {}
@@ -872,7 +975,7 @@ end
 -- Returns true when the catch was actually recorded.
 local function recordCatchNoRefresh(itemID, count, name, quality, link)
   if not itemID then return end
-  local key = ns.CharKey()
+  local key = writeKey()
   if not key then return end
   count = count or 1
   local zone, sub, mapID = currentZoneSub()
@@ -1032,6 +1135,38 @@ local function restoreSession(key)
   realSession[key] = snap
 end
 
+-- Runs once per login for each key ns.CharKey() hands out, as soon as the saved data is
+-- there: it restores that key's session snapshot. The restore follows the key and not a
+-- login event, so however late a key becomes known, no cast can start a fresh bucket
+-- over a saved session.
+--
+-- On Forever a settled full name first takes over an entry filed under the first name
+-- alone: the same character, written at a login that reported no surname. Only on
+-- proof -- the entry carries this player's GUID (writeKey) and no full-name entry exists
+-- yet. Without it the two stay apart: "Bob" and "Bob Smith" can be two characters, and
+-- a history merged by mistake could not be taken apart again.
+function prepareKey(key)
+  local db = ns.db
+  if not db then return end  -- before ADDON_LOADED: the next call tries again
+  keyReady[key] = true
+  local first = IS_FOREVER and key == charKey and key:match("^(%S+) ")
+  if first then
+    local chars = db.chars
+    local old = chars and chars[first]
+    local guid = UnitGUID and UnitGUID("player")
+    if type(old) == "table" and chars[key] == nil
+        and guid ~= nil and not isSecret(guid) and old.guid == guid then
+      chars[key], chars[first] = old, nil
+      old.guid = nil
+    end
+    -- A session restored for the first-name guess is not live under that key any more:
+    -- it has moved with its entry (and is restored under the full name just below), or
+    -- it belongs to another character.
+    realSession[first] = nil
+  end
+  restoreSession(key)
+end
+
 local f = CreateFrame("Frame")
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
@@ -1068,8 +1203,11 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)  -- arg3 = spellID (spe
       if ns.InitSettings then ns.InitSettings(db) end
     end
   elseif event == "PLAYER_LOGIN" then
-    local key = ns.CharKey()
-    if key then restoreSession(key) end
+    ns.CharKey()  -- the first moment the key can be known; resolving it restores the session
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    enteredWorld = true
+    ns.CharKey()  -- a key that wasn't known at login gets its chance here
+    ns.FireRefresh()
   elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
     if arg1 == "player" then
       if ns.castDebug then  -- logs the REAL fishing spellID (manual cast) + whether we matched it

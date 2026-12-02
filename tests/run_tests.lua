@@ -1926,6 +1926,14 @@ test("locale_translation_reaches_every_displayed_string", function()
   assertEq(S4.printed[#S4.printed], PREFIX .. P.CHAT_SCORE_UNREADABLE)
   assertNoEnglish(S4.printed[#S4.printed], "unreadable-journal line")
 
+  -- ---- the one string only WoW: Forever shows: its name for the all-characters scope
+  local ns5 = loadAddon({ locale = hook, setup = function(st)
+    st.forever()
+    st.locale = "xxXX"
+  end })
+  assertEq(ns5.GetScopes()[#ns5.GetScopes()].name, P.SCOPE_ACCOUNT)
+  assertNoEnglish(P.SCOPE_ACCOUNT, "the Account scope")
+
   -- ---- and together they read every key these files use: a key they never read is a
   -- string this test cannot vouch for. (UI.lua and Casting.lua can't load here; their
   -- keys are covered by locale_keys_defined_and_used only.)
@@ -2864,6 +2872,626 @@ test("the_options_checkbox_applies_the_score_setting", function()
   assertSame(scoreFrame(S).events, {}, "unchecking it stops the listening")
   assertEq(ns.HasFishScore(LYNXFISH), false)
   assertTrue(S.panel.byKey.rankSound.enabled() == false, "and grays out the sound option nested under it")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Retail pins: the behavior that support for a second game is built next to and must
+-- leave alone -- how a character is keyed and named, the scope list, session restore,
+-- which spells count as fishing, the price precision, the score reader's dev command.
+-- Every test here boots the default (Retail) world.
+-- ---------------------------------------------------------------------------
+
+test("retail_key_waits_for_a_realm", function()
+  -- No realm yet: no key, and nothing is filed anywhere.
+  local ns, S = loadAddon({ setup = function(st) st.realm = nil end })
+  assertEq(ns.CharKey(), nil)
+  cast(S)
+  catchFish(S, 111, 1)
+  assertEq(next(_G.FishTipsDB.chars), nil, "nothing is recorded without a key")
+  S.realm = ""
+  assertEq(ns.CharKey(), nil, "an empty realm is no realm")
+  S.realm = "TestRealm"
+  assertEq(ns.CharKey(), "Tester-TestRealm")
+  cast(S)
+  catchFish(S, 111, 2)
+  assertEq(ns.GetTotals("Tester-TestRealm", "session").casts, 1, "from then on casts count")
+  assertEq(ns.GetTotals("Tester-TestRealm", "lifetime").catches, 2)
+  for key in pairs(_G.FishTipsDB.chars) do assertEq(key, "Tester-TestRealm") end
+end)
+
+test("retail_key_ignores_a_second_name_return", function()
+  local ns, S = loadAddon({ setup = function(st) st.surname = "Surname" end })
+  assertEq(ns.CharKey(), "Tester-TestRealm")
+  cast(S)
+  for key in pairs(_G.FishTipsDB.chars) do assertEq(key, "Tester-TestRealm") end
+end)
+
+test("retail_scopes_show_names_without_realms_and_end_with_warband", function()
+  local ns = loadAddon({ db = { version = 1, chars = {
+    ["Zed-RealmA"] = lifeWith(1, "Zone1", "SubA", { [111] = { count = 1, quality = 1 } }),
+    ["Abe-RealmB"] = lifeWith(1, "Zone1", "SubA", { [111] = { count = 1, quality = 1 } }),
+    ["Solo"]       = lifeWith(1, "Zone1", "SubA", { [111] = { count = 1, quality = 1 } }),
+  } } })
+  -- Sorted by display name; the current character is listed before it has any data; a
+  -- key with no realm part shows whole.
+  assertSame(ns.GetScopes(), {
+    { key = "Abe-RealmB", name = "Abe" },
+    { key = "Solo", name = "Solo" },
+    { key = "Tester-TestRealm", name = "Tester" },
+    { key = "Zed-RealmA", name = "Zed" },
+    { key = "account", name = "Warband" },
+  }, "scopes")
+  assertEq(ns.GetSessionScope(), "Tester-TestRealm")
+end)
+
+test("retail_restored_session_continues_at_the_next_cast", function()
+  local ns, S = loadAddon({})
+  local key = ns.CharKey()
+  cast(S)
+  catchFish(S, 111, 2)
+  local db, epoch = _G.FishTipsDB, S.epoch
+  local ns2, S2 = loadAddon({ db = db, setup = function(st) st.epoch = epoch + 180 end })
+  local snap = db.chars[key].session
+  assertEq(ns2.GetTotals(key, "session").catches, 2, "restored at login")
+  cast(S2)
+  assertTrue(db.chars[key].session == snap, "the restored snapshot goes on living: no fresh table replaces it")
+  assertEq(ns2.GetTotals(key, "session").casts, 2, "the next cast continues the restored session")
+  assertEq(ns2.GetTotals(key, "session").catches, 2)
+  assertEq(db.chars[key].lifetime.casts, 2)
+  assertEq(ns2.SessionElapsed(), 180, "the reload gap counted, under the grace")
+end)
+
+test("retail_fishing_matches_by_id_and_by_name", function()
+  local ns, S = loadAddon({ setup = function(st)
+    st.spellNames[55555] = "Fishing"
+    st.spellNames[12345] = "Hearthstone"
+  end })
+  local key = ns.CharKey()
+  local function channel(spellID) S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, spellID) end
+  local function casts() return ns.GetTotals(key, "session").casts end
+  channel(131476); assertEq(casts(), 1, "the spell the player casts")
+  channel(131474); assertEq(casts(), 2, "the channel it triggers")
+  channel(55555);  assertEq(casts(), 3, "any spell that carries the Fishing name")
+  channel(12345);  assertEq(casts(), 3, "a channel with another name")
+  channel(99999);  assertEq(casts(), 3, "a spell the client has no name for")
+  channel(nil);    assertEq(casts(), 3, "no spell ID at all")
+  -- The two IDs need no name: they match while the client has loaded none.
+  local ns2, S2 = loadAddon({ setup = function(st) st.spellNames = {} end })
+  S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 131476)
+  S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 131474)
+  S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 7620)
+  assertEq(ns2.GetTotals(ns2.CharKey(), "session").casts, 2, "7620 only names the spell; unnamed, it is not a match")
+end)
+
+test("retail_price_detail_is_pinned_to_gold", function()
+  for _, stored in ipairs({ "all", "goldsilver", "garbage", 5, false }) do
+    local ns = loadAddon({ db = { version = 1, chars = {}, settings = { priceDetail = stored } } })
+    assertEq(ns.GetSettings().priceDetail, "gold", "stored " .. tostring(stored))
+  end
+end)
+
+test("retail_scoredebug_reads_the_journal_whatever_the_setting", function()
+  for _, setting in ipairs({ true, false }) do
+    local _, S = loadAddon({ db = { version = 1, chars = {}, settings = { anglinScore = setting } } })
+    assertEq(#S.spellRequests, 0, "nothing is asked before it is needed")
+    _G.SlashCmdList["FISHTIPS"]("scoredebug")
+    assertEq(S.printed[1], PREFIX .. "score debug on.")
+    assertEq(#S.spellRequests, 29, "the 28 fish and the total")
+    assertSame(scoreFrame(S).events, { SPELL_TEXT_UPDATE = true, SPELL_DATA_LOAD_RESULT = true }, "score frame")
+  end
+end)
+
+test("retail_entering_the_world_repaints_once", function()
+  local ns, S = loadAddon({})
+  local key = ns.CharKey()
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  S.fire("PLAYER_ENTERING_WORLD")
+  assertEq(repaints, 1)
+  assertEq(ns.CharKey(), key, "and the key is what it was at login")
+  assertEq(next(_G.FishTipsDB.chars), nil, "nothing is written by logging in")
+end)
+
+-- ---------------------------------------------------------------------------
+-- WoW: Forever, the second game the same files run in. Every test above boots a Retail
+-- world; these boot one through stubs.forever() and pin what differs there (DESIGN.md
+-- "Game versions"), each next to the Retail behavior it must leave alone.
+-- ---------------------------------------------------------------------------
+
+local FOREVER_OWN = "Tester Surname"  -- the stub identity's key in a Forever world
+
+-- loadAddon in a Forever world. opts.setup still runs, after the switch. The world is
+-- entered too (PLAYER_ENTERING_WORLD), unless opts.noWorld leaves it at the login event.
+local function loadForever(opts)
+  local o = {}
+  for k, v in pairs(opts or {}) do o[k] = v end
+  local setup = o.setup
+  o.setup = function(st)
+    st.forever()
+    if setup then setup(st) end
+  end
+  local ns, S = loadAddon(o)
+  if not o.noWorld then S.fire("PLAYER_ENTERING_WORLD") end
+  return ns, S
+end
+
+-- A cast with one of that game's own Fishing spells (Retail's two IDs don't exist there).
+local function castForever(S) S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 7732) end
+
+test("forever_detection_follows_project_id", function()
+  -- No project ID at all (every other test's world) reads as Retail...
+  local ns = loadAddon({})
+  assertEq(ns.HAS_ANGLIN_SCORE, true)
+  assertEq(ns.PRICE_DETAIL, "gold")
+  -- ...and so does Retail's own ID, with or without Forever's constant defined.
+  ns = loadAddon({ setup = function() _G.WOW_PROJECT_ID = 1 end })
+  assertEq(ns.HAS_ANGLIN_SCORE, true)
+  ns = loadAddon({ setup = function() _G.WOW_PROJECT_ID, _G.WOW_PROJECT_CAMELOT = 1, 18 end })
+  assertEq(ns.HAS_ANGLIN_SCORE, true)
+  assertEq(ns.PRICE_DETAIL, "gold")
+
+  ns = loadForever({})
+  assertEq(ns.HAS_ANGLIN_SCORE, false)
+  assertEq(ns.PRICE_DETAIL, "all")
+  -- The constant renamed away: the numeric fallback still recognizes the game.
+  ns = loadForever({ setup = function() _G.WOW_PROJECT_CAMELOT = nil end })
+  assertEq(ns.HAS_ANGLIN_SCORE, false)
+
+  -- A Forever world never leaks into the next one.
+  ns = loadAddon({})
+  assertEq(ns.HAS_ANGLIN_SCORE, true)
+  assertEq(_G.WOW_PROJECT_ID, nil)
+end)
+
+-- ---- how a character is keyed and named
+
+test("forever_key_is_full_name_shown_as_first_name", function()
+  local ns, S = loadForever({})
+  assertEq(ns.CharKey(), FOREVER_OWN)
+  castForever(S)
+  catchFish(S, 111, 2)
+  local db = _G.FishTipsDB
+  -- The realm functions return "" there; nothing may be keyed "Tester-" or "Tester".
+  for key in pairs(db.chars) do assertEq(key, FOREVER_OWN) end
+  assertEq(db.chars[FOREVER_OWN].lifetime.casts, 1)
+  assertEq(db.chars[FOREVER_OWN].guid, nil, "a full name needs no proof of whose it is")
+  assertEq(ns.GetTotals(FOREVER_OWN, "session").catches, 2)
+  assertEq(ns.GetSessionScope(), FOREVER_OWN)
+  -- The selector shows first names, and the all-characters entry is the Account.
+  assertSame(ns.GetScopes(), {
+    { key = FOREVER_OWN, name = "Tester" },
+    { key = "account", name = "Account" },
+  }, "scopes")
+end)
+
+test("forever_key_is_known_at_login_when_the_surname_is", function()
+  -- No PLAYER_ENTERING_WORLD needed: a reported surname settles the key at once.
+  local ns = loadForever({ noWorld = true })
+  assertEq(ns.CharKey(), FOREVER_OWN)
+end)
+
+test("forever_same_first_name_characters_stay_apart", function()
+  local ns = loadForever({ db = { version = 1, chars = {
+    ["Tester Surname"] = lifeWith(1, "Zone1", "SubA", { [111] = { count = 5, quality = 1 } }),
+    ["Tester Other"]   = lifeWith(2, "Zone1", "SubA", { [111] = { count = 9, quality = 1 } }),
+    ["Abe Surname"]    = lifeWith(3, "Zone1", "SubA", { [111] = { count = 1, quality = 1 } }),
+  } } })
+  local names, keys = {}, {}
+  for i, sc in ipairs(ns.GetScopes()) do names[i], keys[sc.key] = sc.name, true end
+  assertEq(table.concat(names, ","), "Abe,Tester,Tester,Account", "same first name: same label, as two realms on Retail")
+  assertTrue(keys["Tester Surname"] and keys["Tester Other"], "but two entries")
+  assertEq(ns.GetTotals("Tester Surname", "lifetime").catches, 5)
+  assertEq(ns.GetTotals("Tester Other", "lifetime").catches, 9)
+  assertEq(ns.GetTotals("account", "lifetime").catches, 15, "the Account sums them all")
+end)
+
+test("forever_surname_less_key_from_entering_world", function()
+  -- No surname before PLAYER_ENTERING_WORLD means "not known yet": no key.
+  local ns, S = loadForever({ noWorld = true, setup = function(st) st.surname = nil end })
+  assertEq(ns.CharKey(), nil)
+  castForever(S)
+  assertEq(next(_G.FishTipsDB.chars), nil, "and nothing is filed anywhere")
+  -- From then on the first name is used: a character with no surname is still tracked.
+  S.fire("PLAYER_ENTERING_WORLD")
+  assertEq(ns.CharKey(), "Tester")
+  castForever(S)
+  catchFish(S, 111, 1)
+  assertEq(ns.GetTotals("Tester", "lifetime").catches, 1)
+  assertEq(_G.FishTipsDB.chars.Tester.guid, "Player-1-0000AAAA", "the entry says whose it is")
+  -- An empty surname is no surname either.
+  local ns2, S2 = loadForever({ setup = function(st) st.surname = "" end })
+  assertEq(ns2.CharKey(), "Tester")
+  assertEq(S2.surname, "")
+end)
+
+test("forever_first_name_guess_is_never_written", function()
+  -- The surname arrives after the world is entered, before the first cast.
+  local ns, S = loadForever({ setup = function(st) st.surname = nil end })
+  assertEq(ns.CharKey(), "Tester", "the guess answers reads")
+  assertEq(ns.GetScopes()[1].key, "Tester")
+  assertEq(next(_G.FishTipsDB.chars), nil, "but reading files nothing")
+  S.surname = "Surname"
+  assertEq(ns.CharKey(), FOREVER_OWN, "each call checks again while the key is a guess")
+  castForever(S)
+  catchFish(S, 111, 1)
+  for key in pairs(_G.FishTipsDB.chars) do assertEq(key, FOREVER_OWN, "nothing was filed under the guess") end
+end)
+
+test("forever_first_name_key_settles_at_the_first_write", function()
+  local ns, S = loadForever({ setup = function(st) st.surname = nil end })
+  castForever(S)
+  S.surname = "Surname"  -- too late for this login: the history has a home already
+  assertEq(ns.CharKey(), "Tester")
+  catchFish(S, 111, 1)
+  for key in pairs(_G.FishTipsDB.chars) do assertEq(key, "Tester") end
+  assertEq(ns.GetTotals("Tester", "session").catches, 1, "one session, one key")
+end)
+
+-- A character filed under its first name alone (a login that reported no surname), with
+-- the GUID that proves whose entry it is, a session included.
+local function firstNameOnlyDB(guid)
+  local entry = lifeWith(4, "Zone1", "SubA", { [111] = { count = 6, quality = 1, name = "FishA" } })
+  entry.guid = guid
+  entry.session = { casts = 2, activeTime = 30, zones = {}, lastCastEpoch = 1720000000 - 60 }
+  return { version = 1, chars = { Tester = entry } }
+end
+
+test("forever_first_name_entry_moves_to_the_full_name", function()
+  local db = firstNameOnlyDB("Player-1-0000AAAA")
+  local entry = db.chars.Tester
+  local ns, S = loadForever({ db = db })
+  assertEq(db.chars.Tester, nil, "the first-name entry is gone")
+  assertTrue(db.chars[FOREVER_OWN] == entry, "it is the same entry under the full name: nothing was copied or summed")
+  assertEq(entry.guid, nil, "the proof has done its job")
+  assertEq(ns.GetTotals(FOREVER_OWN, "lifetime").catches, 6, "the history came along")
+  assertEq(ns.GetTotals(FOREVER_OWN, "session").casts, 2, "and so did the session")
+  castForever(S)
+  assertEq(ns.GetTotals(FOREVER_OWN, "session").casts, 3, "which the next cast continues")
+  assertEq(entry.lifetime.casts, 5)
+  assertSame(ns.GetScopes(), {
+    { key = FOREVER_OWN, name = "Tester" },
+    { key = "account", name = "Account" },
+  }, "one character, listed once")
+  -- The same when the surname shows up late, after the first-name guess has already
+  -- read that entry and restored its session: both follow the entry to the full name.
+  local db2 = firstNameOnlyDB("Player-1-0000AAAA")
+  local entry2 = db2.chars.Tester
+  local ns2, S2 = loadForever({ db = db2, setup = function(st) st.surname = nil end })
+  assertEq(ns2.GetTotals("Tester", "session").casts, 2, "read through the guess first")
+  assertTrue(db2.chars.Tester == entry2, "a guess moves nothing")
+  S2.surname = "Surname"
+  assertEq(ns2.CharKey(), FOREVER_OWN)
+  assertTrue(db2.chars[FOREVER_OWN] == entry2 and db2.chars.Tester == nil, "moved once the full name is known")
+  assertEq(ns2.GetTotals(FOREVER_OWN, "session").casts, 2, "the session is live under the full name")
+  assertEq(ns2.GetTotals("account", "session").casts, 2, "and counted once")
+  castForever(S2)
+  assertTrue(entry2.session ~= nil and ns2.GetTotals(FOREVER_OWN, "session").casts == 3, "and it goes on")
+end)
+
+test("forever_first_name_entry_stays_without_proof", function()
+  local function untouched(db, why)
+    local before = deepCopy(db.chars.Tester.lifetime)
+    local ns = loadForever({ db = db })
+    assertTrue(db.chars.Tester ~= nil, why .. ": the first-name entry stays")
+    assertSame(db.chars.Tester.lifetime, before, why .. ": untouched")
+    assertEq(ns.GetTotals(FOREVER_OWN, "session").casts, 0, why .. ": its session is not this character's")
+    return ns
+  end
+  -- Another character's GUID: "Tester" and "Tester Surname" are two characters.
+  untouched(firstNameOnlyDB("Player-1-0000BBBB"), "another GUID")
+  -- No GUID on the entry: nothing says whose it is.
+  untouched(firstNameOnlyDB(nil), "no GUID stored")
+  -- The client withholds the player's GUID, or marks it secret.
+  local db = firstNameOnlyDB("Player-1-0000AAAA")
+  loadForever({ db = db, setup = function(st) st.guid = nil end })
+  assertTrue(db.chars.Tester ~= nil, "no GUID from the client: stays")
+  db = firstNameOnlyDB("Player-1-0000AAAA")
+  loadForever({ db = db, setup = function() _G.issecretvalue = function() return true end end })
+  assertTrue(db.chars.Tester ~= nil, "a secret GUID: stays")
+  -- A full-name entry already exists: two histories are never summed into one.
+  db = firstNameOnlyDB("Player-1-0000AAAA")
+  db.chars[FOREVER_OWN] = lifeWith(1, "Zone1", "SubA", { [111] = { count = 2, quality = 1 } })
+  local ns = untouched(db, "both entries exist")
+  assertEq(ns.GetTotals(FOREVER_OWN, "lifetime").catches, 2)
+  assertEq(ns.GetTotals("account", "lifetime").catches, 8, "the Account still counts both")
+end)
+
+test("forever_a_guess_leaves_no_live_session_behind", function()
+  -- "Tester" is another character (another GUID) with a saved session. While this
+  -- character's surname is missing, the guess reads that entry, session included...
+  local db = firstNameOnlyDB("Player-1-0000BBBB")
+  local ns, S = loadForever({ db = db, setup = function(st) st.surname = nil end })
+  assertEq(ns.CharKey(), "Tester")
+  assertEq(ns.GetTotals("Tester", "session").casts, 2, "the guess shows what is filed under it")
+  -- ...and once the full name is known, that session is no longer live under any key,
+  -- so the one-live-session rule holds and the other character's data is as it was.
+  S.surname = "Surname"
+  assertEq(ns.CharKey(), FOREVER_OWN)
+  assertEq(ns.GetTotals("Tester", "session").casts, 0)
+  assertEq(ns.GetTotals("account", "session").casts, 0, "no stray session in the rollup")
+  assertEq(ns.GetTotals("Tester", "lifetime").catches, 6, "its history is still listed")
+  assertEq(db.chars.Tester.guid, "Player-1-0000BBBB")
+  assertEq(db.chars.Tester.session.casts, 2, "and its saved session is still its own")
+  castForever(S)
+  assertEq(db.chars.Tester.lifetime.casts, 4, "nothing of this character's is written there")
+  assertEq(db.chars[FOREVER_OWN].lifetime.casts, 1)
+end)
+
+test("forever_session_survives_reload_with_a_late_surname", function()
+  local _, S = loadForever({})
+  castForever(S)
+  catchFish(S, 111, 2)
+  local db, epoch = _G.FishTipsDB, S.epoch
+  local snap = db.chars[FOREVER_OWN].session
+  -- "Reload" 3 minutes later; this time the surname is not there at login, nor when the
+  -- world is entered.
+  local ns2, S2 = loadForever({ db = db, setup = function(st)
+    st.epoch = epoch + 180
+    st.surname = nil
+  end })
+  assertEq(ns2.CharKey(), "Tester")
+  S2.surname = "Surname"
+  assertEq(ns2.GetTotals(ns2.CharKey(), "session").catches, 2, "restored the moment the key is known")
+  castForever(S2)
+  assertTrue(db.chars[FOREVER_OWN].session == snap, "the saved session goes on: no fresh one replaced it")
+  assertEq(ns2.GetTotals(FOREVER_OWN, "session").casts, 2)
+  assertEq(db.chars.Tester, nil, "and the guess left nothing behind")
+end)
+
+test("forever_surname_less_session_survives_reload", function()
+  local _, S = loadForever({ setup = function(st) st.surname = nil end })
+  castForever(S)
+  catchFish(S, 111, 2)
+  local db, epoch = _G.FishTipsDB, S.epoch
+  local ns2, S2 = loadForever({ db = db, setup = function(st)
+    st.epoch = epoch + 180
+    st.surname = nil
+  end })
+  assertEq(ns2.GetTotals("Tester", "session").catches, 2, "on screen again before the next cast")
+  castForever(S2)
+  assertEq(ns2.GetTotals("Tester", "session").casts, 2, "and continued by it")
+  assertEq(ns2.SessionElapsed(), 180)
+end)
+
+test("retail_late_key_still_restores_the_session", function()
+  -- The same guarantee on Retail: a realm that isn't reported at login must not cost
+  -- the saved session when the first cast comes.
+  local ns, S = loadAddon({})
+  local key = ns.CharKey()
+  cast(S)
+  catchFish(S, 111, 2)
+  local db, epoch = _G.FishTipsDB, S.epoch
+  local snap = db.chars[key].session
+  local ns2, S2 = loadAddon({ db = db, setup = function(st)
+    st.epoch = epoch + 180
+    st.realm = nil
+  end })
+  assertEq(ns2.CharKey(), nil)
+  S2.realm = "TestRealm"
+  cast(S2)
+  assertTrue(db.chars[key].session == snap, "the saved session was restored, not overwritten")
+  assertEq(ns2.GetTotals(key, "session").casts, 2)
+  assertEq(ns2.GetTotals(key, "session").catches, 2)
+end)
+
+test("retail_first_name_shaped_entries_are_left_alone", function()
+  -- Nothing on Retail is ever moved or marked: the move is Forever's, and so is the GUID.
+  local db = firstNameOnlyDB("Player-1-0000AAAA")
+  local ns, S = loadAddon({ db = db })
+  cast(S)
+  assertTrue(db.chars.Tester ~= nil)
+  assertEq(db.chars.Tester.guid, "Player-1-0000AAAA", "a stored field is kept as found")
+  assertEq(db.chars["Tester-TestRealm"].guid, nil, "and a Retail entry gets none")
+  assertEq(ns.GetScopes()[#ns.GetScopes()].name, "Warband")
+end)
+
+-- ---- no Anglin' Score there: the fish and their journal entries don't exist
+
+test("forever_nothing_about_the_score_happens", function()
+  -- The scoring outing itself (journal texts that rise, a rank-up), with the setting at
+  -- its default: on. Twin of with_the_score_off_nothing_about_it_happens.
+  local ns, S, alerts = scoringOuting({ setup = function(st) st.forever() end })
+  local key = ns.CharKey()
+  assertEq(key, FOREVER_OWN)
+  assertEq(ns.GetSettings().anglinScore, true, "the setting is on, and is left as stored")
+  assertEq(#S.spellRequests, 0, "the client is asked for nothing")
+  assertSame(scoreFrame(S).events, {}, "no event is listened to")
+  assertEq(alerts(), 0, "nothing is announced")
+  assertEq(ns.HasFishScore(LYNXFISH), false)
+  assertEq(ns.GetFishScore(LYNXFISH, true), nil)
+  assertEq(ns.GetScoreTotal(), nil)
+  assertEq(ns.ScoreTooltipLines(LYNXFISH), nil)
+  assertSame(ns.GetSessionItems(key), { LYNXFISH_ROW }, "session rows")
+  assertSame(_G.FishTipsDB.chars[key], scoringOutingCharacter(), "saved character: no score gain")
+  -- The demo's mock scores stay out of the window too.
+  ns.SetDemo(true)
+  assertEq(ns.HasFishScore(LYNXFISH), false)
+  assertEq(ns.GetScoreTotal(), nil)
+  ns.SetDemo(false)
+  -- And the reader's dev entry point, called directly, still asks the client for nothing.
+  ns.ScoreDebug()
+  assertEq(#S.spellRequests, 0, "no journal entry is requested, by any path")
+  assertSame(scoreFrame(S).events, {}, "and still nothing is listened to")
+  -- The same outing on Retail does all of it (the capability, not the test, is the difference).
+  local _, R, retailAlerts = scoringOuting({})
+  assertTrue(#R.spellRequests > 0)
+  assertEq(retailAlerts(), 1)
+end)
+
+test("forever_slash_offers_no_score_commands", function()
+  local ns, S = loadForever({})
+  local function expect(msg, want) assertEq(slash(S, msg), PREFIX .. want, "/ft " .. msg) end
+  local USAGE = "commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  "
+    .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
+    .. "alerts value on|off|<gold>  |  junk on|off  |  "
+    .. "junksort on|off  |  icons on|off  |  auc on|off  |  demo on|off"
+  local ALERTS = "alerts: on | off | rare | epic | value ...  (currently on, rare; value off, 100g)"
+  expect("bogus", USAGE)
+  -- The score words are not commands there: each gets the usage line, which lists neither.
+  expect("score", USAGE)
+  expect("score off", USAGE)
+  expect("scoredebug", USAGE)
+  assertEq(ns.GetSettings().anglinScore, true, "and no stored setting is changed")
+  assertEq(#S.spellRequests, 0)
+  expect("alerts", ALERTS)
+  expect("alerts rank on", ALERTS)
+  assertEq(ns.GetSettings().rankSound, false)
+  -- Every other command answers as it does on Retail.
+  expect("alerts epic", "alert threshold: epic.")
+  expect("alerts value on", "value alerts on.")
+  expect("autoloot off", "auto-loot off.")
+  expect("junk off", "junk items off.")
+end)
+
+test("forever_options_panel_has_no_score_controls", function()
+  local ns, S = loadForever({ setup = function(st) st.installSettingsPanel() end })
+  local panel = S.panel
+  assertTrue(panel.registered, "the category was registered")
+  assertEq(#panel.controls, 18, "every option but the two score ones")
+  assertEq(panel.byKey.anglinScore, nil)
+  assertEq(panel.byKey.rankSound, nil)
+  assertEq(panel.callbacks["FishTips_anglinScore"], nil, "no callback for a control that isn't there")
+  for _, h in ipairs(panel.headers) do
+    assertTrue(h ~= ns.L.HEADER_SCORE, "no Anglin' Score section")
+  end
+  -- The rest is the Retail panel: the same controls, nested the same way.
+  local nesting = {
+    castDelay = "castMode", alertQuality = "catchAlerts", alertValueGold = "valueAlerts",
+    sessionIdleMinutes = "sessionEnd", sessionGraceMinutes = "sessionPause",
+    autoHide = "sessionPause", sortJunkLast = "includeJunk",
+  }
+  for _, c in ipairs(panel.controls) do
+    assertEq(c.parent and c.parent.key or nil, nesting[c.key], c.key .. " nesting")
+    assertEq(c.setting.tbl, ns.GetSettings(), c.key .. " binds the live settings table")
+  end
+  local _, R = loadAddon({ setup = function(st) st.installSettingsPanel() end })
+  assertEq(#R.panel.controls, #panel.controls + 2)
+  assertEq(#R.panel.headers, #panel.headers + 1)
+  for _, c in ipairs(R.panel.controls) do
+    if c.key ~= "anglinScore" and c.key ~= "rankSound" then
+      assertTrue(panel.byKey[c.key] ~= nil, c.key .. " exists in both games")
+    end
+  end
+  -- Stored values are kept as stored: nothing reads them there, so nothing rewrites them.
+  local ns2 = loadForever({ db = { version = 1, chars = {}, settings = { anglinScore = false, rankSound = true } } })
+  assertEq(ns2.GetSettings().anglinScore, false)
+  assertEq(ns2.GetSettings().rankSound, true)
+end)
+
+-- ---- prices down to the copper: a fish sells for silver there
+
+test("forever_prices_keep_silver_and_copper", function()
+  for _, stored in ipairs({ "gold", "goldsilver", "garbage", 5 }) do
+    local ns = loadForever({ db = { version = 1, chars = {}, settings = { priceDetail = stored } } })
+    assertEq(ns.GetSettings().priceDetail, "all", "stored " .. tostring(stored))
+  end
+  assertEq(loadForever({}).GetSettings().priceDetail, "all", "a fresh install")
+  assertEq(loadAddon({}).GetSettings().priceDetail, "gold", "Retail stays at whole gold")
+  -- The values themselves are the same copper in both games: only their display differs.
+  local ns, S = loadForever({ setup = function(st) st.setPrices({ [111] = 320 }) end })
+  castForever(S)
+  catchFish(S, 111, 3)
+  assertEq(ns.GetItemPrice(111), 320)
+  assertEq(ns.GetSessionValue(), 960, "3 fish at 3s 20c")
+  assertSame({ ns.MoneyParts(ns.GetSessionValue()) }, { [2] = 9, [3] = 60 }, "shown as 9s 60c")
+end)
+
+test("money_parts_leave_out_zero_denominations", function()
+  local ns = loadAddon({})
+  local function parts(copper) return { ns.MoneyParts(copper) } end
+  assertSame(parts(12), { [3] = 12 }, "copper only")
+  assertSame(parts(320), { [2] = 3, [3] = 20 }, "silver and copper")
+  assertSame(parts(300), { [2] = 3 }, "whole silver")
+  assertSame(parts(10320), { 1, 3, 20 }, "all three")
+  assertSame(parts(10000), { 1 }, "whole gold")
+  assertSame(parts(10020), { 1, [3] = 20 }, "a zero in the middle is left out too")
+  assertSame(parts(12345678), { 1234, 56, 78 }, "gold is not capped")
+  assertSame(parts(99), { [3] = 99 })
+  assertSame(parts(100), { [2] = 1 })
+  assertSame(parts(9999), { [2] = 99, [3] = 99 })
+  -- Nothing is still an amount: there is always one part to show.
+  assertSame(parts(0), { [3] = 0 }, "zero")
+  assertSame(parts(-5), { [3] = 0 }, "never a negative price")
+  assertSame(parts(320.7), { [2] = 3, [3] = 20 }, "a per-hour rate is floored to the copper")
+  -- No price is not a price of zero.
+  assertEq(select("#", ns.MoneyParts(nil)), 1)
+  assertEq(ns.MoneyParts(nil), nil)
+  assertEq(ns.MoneyParts("320"), nil)
+  -- The same function in both games.
+  assertSame({ loadForever({}).MoneyParts(10320) }, { 1, 3, 20 })
+end)
+
+-- ---- which spells are fishing: Retail's two IDs don't exist there, the name decides
+
+test("forever_fishing_detected_by_name", function()
+  local ns, S = loadForever({})
+  local function channel(spellID) S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, spellID) end
+  local function casts() return ns.GetTotals(FOREVER_OWN, "session").casts end
+  assertEq(ns.FishingSpellName(), "Fishing", "named by the classic base spell, which both games have")
+  for i, rank in ipairs({ 7620, 7731, 7732, 18248 }) do
+    channel(rank)
+    assertEq(casts(), i, "rank spell " .. rank)
+  end
+  S.spellNames[1229271] = "Fishing"
+  channel(1229271); assertEq(casts(), 5, "and any other spell of that game carrying the name")
+  S.spellNames[2575] = "Mining"
+  channel(2575);    assertEq(casts(), 5, "a channel with another name")
+  channel(99999);   assertEq(casts(), 5, "a spell the client has no name for")
+  S.fire("UNIT_SPELLCAST_CHANNEL_START", "target", nil, 7732)
+  assertEq(casts(), 5, "someone else fishing")
+  -- The whole loop on a rank spell: the start notifier, the loot gate, the pause.
+  local starts, pauses = 0, 0
+  ns.RegisterFishingStart(function() starts = starts + 1 end)
+  ns.RegisterSessionPause(function() pauses = pauses + 1 end)
+  castForever(S)
+  assertEq(starts, 1)
+  assertEq(ns.IsSessionIdle(), false, "mid-channel")
+  catchFish(S, 111, 1)
+  assertEq(ns.GetTotals(FOREVER_OWN, "session").catches, 1, "the catch passes the fishing gate")
+  S.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", nil, 7732)
+  S.advance(5 * 60)
+  assertEq(pauses, 1, "the channel's end arms the pause")
+  -- A client in another language: the base spell names it, and the cast matches that name.
+  local ns2, S2 = loadForever({ setup = function(st)
+    st.spellNames = { [7620] = "Angeln", [7732] = "Angeln", [2575] = "Bergbau" }
+  end })
+  assertEq(ns2.FishingSpellName(), "Angeln")
+  S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 7732)
+  S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 2575)
+  assertEq(ns2.GetTotals(FOREVER_OWN, "session").casts, 1)
+end)
+
+-- ---- exactly what is stored there
+
+test("forever_stored_data_after_an_outing_is_exactly_this", function()
+  -- The outing of stored_data_after_an_outing_is_exactly_this, in a Forever world: the
+  -- same history under the full-name key, and nothing a game stamp or a GUID would add.
+  local db = storedDataAfterOuting({ setup = function(st) st.forever() end })
+  local settings = deepCopy(DEFAULT_SETTINGS)
+  settings.alertQuality, settings.includeJunk = "epic", false  -- the outing's two slash commands
+  settings.priceDetail = "all"                                 -- that game's price precision
+  assertSame(db, {
+    version = 1, addonVersion = "test", settings = settings,
+    chars = { [FOREVER_OWN] = OUTING_CHARACTER },
+  }, "saved data")
+  -- A character with no surname is stored the same way under its first name, with one
+  -- field more: the GUID that says whose entry it is.
+  local _, S = loadForever({ setup = function(st) st.surname = nil end })
+  castForever(S)
+  catchFish(S, 111, 2, 1)
+  local function zones()
+    return { Zone1 = { mapID = 1500, subs = { SubA = { mapID = 1500, items = {
+      [111] = { count = 2, name = "Item111", quality = 1, link = "item:111" },
+    } } } } }
+  end
+  assertSame(_G.FishTipsDB.chars, { Tester = {
+    guid = "Player-1-0000AAAA",
+    lifetime = { casts = 1, zones = zones() },
+    session = {
+      casts = 1, activeTime = 0, zones = zones(),
+      lastCastAt = 1000, lastCastEpoch = 1720000000, lastCastZone = "Zone1",
+    },
+  } }, "saved characters")
 end)
 
 -- ---------------------------------------------------------------------------

@@ -14,7 +14,9 @@ local function resetState()
   M.epoch = 1720000000    -- time() clock (wall clock; carried across a reload via opts.setup)
   M.timers = {}           -- pending C_Timer.After callbacks { at=, fn=, done= }
   M.charName = "Tester"
-  M.realm = "TestRealm"
+  M.surname = nil         -- UnitName's second return; Retail has none for the player
+  M.realm = "TestRealm"   -- nil or "" models a realm the client hasn't reported yet
+  M.guid = "Player-1-0000AAAA"  -- UnitGUID("player"); nil models a client that withholds it
   M.zone = "Zone1"
   M.sub = "SubA"
   M.mapID = 1500
@@ -154,6 +156,20 @@ function M.installSettingsPanel()
   _G.MinimalSliderWithSteppersMixin = { Label = { Right = "right" } }
 end
 
+-- Turns the freshly installed world into WoW: Forever. Call it from loadAddon's setup
+-- hook: the game is read once, when Core.lua loads. It mirrors what that client reports:
+-- its project ID, a surname as UnitName's second return, an EMPTY-STRING realm (there are
+-- no realms, and "" is truthy), and its own Fishing spells (the four classic ranks; the
+-- two Retail IDs don't exist there). install() undoes all of it, so the next test starts
+-- on Retail again.
+function M.forever()
+  _G.WOW_PROJECT_ID = 18
+  _G.WOW_PROJECT_CAMELOT = 18
+  M.surname = "Surname"
+  M.realm = ""
+  M.spellNames = { [7620] = "Fishing", [7731] = "Fishing", [7732] = "Fishing", [18248] = "Fishing" }
+end
+
 -- Fire an event into every mock frame registered for it (the harness's event bus).
 function M.fire(event, ...)
   for _, f in ipairs(M.frames) do
@@ -184,8 +200,13 @@ function M.install()
     return f
   end
 
-  _G.UnitName = function() return M.charName end
+  _G.UnitName = function() return M.charName, M.surname end
   _G.GetNormalizedRealmName = function() return M.realm end
+  _G.UnitGUID = function() return M.guid end
+  -- Which game this is. Cleared on every install so a Forever world (M.forever) can
+  -- never leak into a later test: no project ID at all reads as Retail.
+  _G.WOW_PROJECT_ID = nil
+  _G.WOW_PROJECT_CAMELOT = nil
   _G.GetRealZoneText = function() return M.zone end
   _G.GetSubZoneText = function() return M.sub end
   _G.UNKNOWN = "Unknown"
