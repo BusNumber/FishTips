@@ -464,8 +464,10 @@ local function renderRow(body, p, it, y, maxCount, total, priced, icons, scoreW,
     tag:SetPoint("TOPRIGHT", -84, -2)
     rightInset = 84 + tag:GetStringWidth() + 4
   end
-  local name = bodyFS(row, 13, { qr, qg, qb })
-  name:SetPoint("TOPLEFT", indent, -1); name:SetPoint("RIGHT", -rightInset, 0); name:SetJustifyH("LEFT")
+  -- 12 is the size of the window's buttons (New session, Session / Lifetime). At -2 the
+  -- name is centered on the 16px icon.
+  local name = bodyFS(row, 12, { qr, qg, qb })
+  name:SetPoint("TOPLEFT", indent, -2); name:SetPoint("RIGHT", -rightInset, 0); name:SetJustifyH("LEFT")
   -- Optional Auctionator value of this catch (count * unit price), appended after the name.
   if priced then
     local unit = ns.GetItemPrice(it.itemID)
