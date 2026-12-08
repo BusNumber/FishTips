@@ -49,6 +49,7 @@ local DEFAULTS = {
 
 local settings
 local categoryID
+local firstRun  -- nothing was saved before this load; set by ns.InitSettings
 local RegisterPanel -- forward decl; defined below, called from ns.InitSettings
 
 local function applyDefaults(s)
@@ -116,10 +117,15 @@ local function applyDefaults(s)
   --   if s.priceDetail ~= "gold" and ~= "goldsilver" and ~= "all" then s.priceDetail = "goldsilver" end
   s.priceDetail = ns.PRICE_DETAIL or "gold"
   if type(s.locale) ~= "string" or s.locale == "" then s.locale = nil end
+  -- The new options whose NEW label this player has had on screen (see MarkNew below).
+  -- State, like uiPos, and not in DEFAULTS: a table there would be shared by reference.
+  if type(s.seenOptions) ~= "table" then s.seenOptions = {} end
   s.doubleClickCast = nil  -- obsolete: replaced by castMode
 end
 
 function ns.InitSettings(db)
+  -- No saved settings: a first install, or the downgrade guard's throwaway store.
+  firstRun = db.settings == nil
   db.settings = db.settings or {}
   settings = db.settings
   applyDefaults(settings)
@@ -213,6 +219,26 @@ function RegisterPanel()
   local function Register(key, name)
     return Settings.RegisterAddOnSetting(category, addonName .. "_" .. key, key,
       settings, type(DEFAULTS[key]), name, DEFAULTS[key])
+  end
+
+  -- Puts the game's own NEW label on an option a release adds, and with it on the
+  -- Fish & Tips entry in the list of addons. Nothing is called for that: a row asks its
+  -- option's object whether it is new and tells it once it was drawn that way, and the
+  -- list asks every option of the page the first question. So the two answers are given
+  -- here, on our own objects. They are given once, as the panel is built: a label shown
+  -- at login stays for the session, and is gone from the next for an option whose row
+  -- was on screen. A first run shows none, every option being new to that player.
+  -- Both functions run inside the game's row drawing, so they do nothing that can fail.
+  -- DESIGN's "Options panel" has the reasons.
+  -- To flag an option, pass its control here. A release that adds options takes these
+  -- calls away from the ones a released version added.
+  local flagged = {}
+  local function MarkNew(init, key)
+    flagged[key] = true
+    if firstRun then settings.seenOptions[key] = true end
+    if settings.seenOptions[key] then return end
+    init.IsNewTagShown = function() return true end
+    init.MarkSettingAsSeen = function() settings.seenOptions[key] = true end
   end
 
   -- Casting -------------------------------------------------------------------------------
@@ -370,6 +396,7 @@ function RegisterPanel()
   local lureInit = Settings.CreateDropdown(category, Register("lureReminders", L.OPT_LURE),
     LureOptions, L.OPT_LURE_TIP)
   lureInit:SetParentInitializer(skillInit, skillShown)
+  MarkNew(lureInit, "lureReminders")
   Settings.SetOnValueChangedCallback(addonName .. "_lureReminders", function()
     if ns.FireRefresh then ns.FireRefresh() end
   end)
@@ -382,6 +409,7 @@ function RegisterPanel()
     return skillShown() and settings.lureReminders ~= "off"
   end)
   lureSoundInit:AddEvaluateStateCVar(addonName .. "_lureReminders")
+  MarkNew(lureSoundInit, "lureSound")
   -- Auctionator integration: show session gold values. On by default, but only ever renders when
   -- Auctionator is installed (ns.PricingActive gates on the API being present). Top-level, and
   -- grayed out by its own predicate while Auctionator is missing, like the value-alert checkbox.
@@ -405,6 +433,11 @@ function RegisterPanel()
   end
   layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(
     L.FOOTER_VERSION:format(C_AddOns.GetAddOnMetadata(addonName, "Version") or "?")))
+
+  -- A key no control was flagged with is left from an earlier release's new options.
+  for key in pairs(settings.seenOptions) do
+    if not flagged[key] then settings.seenOptions[key] = nil end
+  end
 
   Settings.RegisterAddOnCategory(category)
 end

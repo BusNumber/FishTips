@@ -12,6 +12,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Lure timer and reminders.** The fishing skill line now shows how many minutes your
   lure has left, with reminders when it runs out, or when you start or resume fishing
   without one.
+- New options are marked **NEW** in the addon's settings after an update, so you can
+  spot what was added.
 
 ### Fixed
 

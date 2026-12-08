@@ -116,8 +116,8 @@ end
 -- Options-panel stub: a recording model of the modern Settings API, covering exactly
 -- the calls Settings.lua makes. M.panel collects the section headers, every control
 -- (kind, key, name, tooltip, varType, default, its dropdown options / slider formatter,
--- its parent nesting and its gray-out predicates) so tests can read the panel's strings, and the category a
--- call asked to open. Part of every world, as in the game: install() builds a fresh
+-- its parent nesting, its gray-out predicates and its answers about the NEW label) so tests
+-- can read the panel's strings, and the category a call asked to open. Part of every world, as in the game: install() builds a fresh
 -- one, so one test's registered panel can't leak into the next.
 function M.installSettingsPanel()
   local panel = { headers = {}, controls = {}, byKey = {}, callbacks = {} }
@@ -141,6 +141,10 @@ function M.installSettingsPanel()
       self.reevaluatedBy = self.reevaluatedBy or {}
       self.reevaluatedBy[#self.reevaluatedBy + 1] = variable
     end
+    -- What the game's row asks of a control as it draws: whether to show the NEW label
+    -- and, having shown it, that it was seen. The game's own answers: no, and nothing.
+    c.IsNewTagShown = function() return false end
+    c.MarkSettingAsSeen = function() end
     panel.controls[#panel.controls + 1] = c
     panel.byKey[c.key] = c
     return c

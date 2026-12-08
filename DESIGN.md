@@ -624,6 +624,41 @@ also looked at again when its parent's setting changes. One that depends on a se
 setting asks for that with `AddEvaluateStateCVar`, by that setting's variable: the
 lure sound follows the lure reminders that way.
 
+An option a release adds carries the game's own NEW label, the one Blizzard's pages put
+beside a setting a patch added, and so does the Fish & Tips entry in the list of
+addons. The page holds some two dozen options, and a player who updates has no other
+cue that more have joined them.
+
+- **Only for a player who had the addon before.** On a first install every option is
+  new, so none is marked.
+- **Seen means on screen.** An option counts as seen once its row was drawn with the
+  label, each option on its own. Opening the page is not enough: a new option can sit
+  below the fold.
+- **A label lasts the session it was seen in.** Which options are marked is decided
+  once, as the panel is built, so a label can't vanish while the player is looking.
+  From the next login or `/reload`, an option that was seen has none.
+- **The entry in the list follows the options.** The game asks one question for both,
+  so the two labels show and clear together.
+- **What was seen is kept with the settings,** account-wide.
+- **An option stays marked in the code until a later release adds options.** A mark
+  left in place shows to nobody who has seen it, and to nobody on a first install.
+
+The game has no call for the label. A row asks its option's own object whether it is
+new (`IsNewTagShown`) and tells it once it was drawn that way (`MarkSettingAsSeen`),
+and the list of addons asks every option of the page the first question. The panel
+answers both on its own option objects. It calls nothing, and nothing of the game's is
+changed. If a patch renames either question, the label stops showing.
+
+Two other ways in don't fit:
+
+- **Blizzard's own list of new settings** (`NewSettings`) is keyed by the game's
+  version, so a label from it lasts until the game's next patch, whatever the player
+  has seen. The Game Menu reads the same list to mark its Options button, so an addon's
+  entry would mark that button for every player at every login, and would put an
+  addon's value in a table the Game Menu's own code reads.
+- **A hook on the row's drawing** runs for every row of every options page, the game's
+  own included.
+
 ### Localization
 
 Every word the addon displays lives in one string table, `ns.L`, whose keys are defined

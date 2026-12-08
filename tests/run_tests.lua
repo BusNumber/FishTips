@@ -235,6 +235,11 @@ test("downgrade_guard_leaves_db_untouched", function()
   S.setLoot({ { itemID = 111, quantity = 2 } })
   S.fire("LOOT_READY", false)
   assertEq(ns.GetTotals(ns.CharKey(), "lifetime").catches, 2, "throwaway store tracks")
+  -- Nothing seen could be remembered, so no option is marked new.
+  for _, c in ipairs(S.panel.controls) do
+    assertEq(c:IsNewTagShown(), false, c.key .. " carries no NEW label")
+    c:MarkSettingAsSeen()
+  end
   assertTrue(deepEqual(_G.FishTipsDB, snapshot), "still untouched after cast + catch")
   local warnings = 0
   for _, line in ipairs(S.printed) do
@@ -2072,9 +2077,13 @@ test("stored_data_is_identical_in_every_language", function()
   assertTrue(summaryLine(ST, P.CHAT_SESSION_ENDED:match("^[^%%]+")) ~= nil, "... it printed the translated one")
   assertTrue(deepEqual(translated, english), "a translation changes nothing that is stored")
 
+  -- Saved settings make this a player who updated, so the seen options are seeded as the
+  -- English run's first install left them.
   local chosen = storedDataAfterOuting({
     locale = standInLocale("xxXX"),
-    db = { version = 1, chars = {}, settings = { locale = "xxXX" } },
+    db = { version = 1, chars = {}, settings = {
+      locale = "xxXX", seenOptions = deepCopy(english.settings.seenOptions),
+    } },
   })
   assertEq(chosen.settings.locale, "xxXX")
   chosen.settings.locale = nil  -- the saved choice itself is the only difference
@@ -2181,6 +2190,8 @@ local DEFAULT_SETTINGS = {
   fishingSkill = "untilmaxed", lureReminders = "auto", lureSound = true,
   auctionatorPrices = true, priceDetail = "gold", autoOpen = "full", demo = false,
   uiShown = false, uiCollapsed = false,
+  -- Every option is new to this player, so the ones a NEW label is for count as seen.
+  seenOptions = { lureReminders = true, lureSound = true },
 }
 
 -- What storedDataAfterOuting leaves for the character: the lifetime history of all
@@ -2911,6 +2922,7 @@ test("the_other_pins_hold_with_the_score_off", function()
   local db = storedDataAfterOuting({ db = { settings = { anglinScore = false } } })
   local settings = deepCopy(DEFAULT_SETTINGS)
   settings.alertQuality, settings.includeJunk, settings.anglinScore = "epic", false, false
+  settings.seenOptions = {}  -- settings were saved before: an updating player, who has seen nothing
   assertSame(db, {
     version = 1, addonVersion = "test", settings = settings,
     chars = { ["Tester-TestRealm"] = OUTING_CHARACTER },
@@ -3979,6 +3991,7 @@ test("the_other_pins_hold_whatever_the_skill_line_does", function()
     end })
     local settings = deepCopy(DEFAULT_SETTINGS)
     settings.alertQuality, settings.includeJunk, settings.fishingSkill = "epic", false, mode
+    settings.seenOptions = {}  -- settings were saved before: an updating player, who has seen nothing
     assertSame(db, {
       version = 1, addonVersion = "test", settings = settings,
       chars = { ["Tester-TestRealm"] = OUTING_CHARACTER },
@@ -4147,6 +4160,7 @@ test("forever_nothing_about_the_skill_happens_when_disabled", function()
   local settings = deepCopy(DEFAULT_SETTINGS)
   settings.alertQuality, settings.includeJunk = "epic", false  -- the outing's two slash commands
   settings.priceDetail, settings.fishingSkill = "all", "off"
+  settings.seenOptions = {}  -- settings were saved before: an updating player, who has seen nothing
   assertSame(db, {
     version = 1, addonVersion = "test", settings = settings,
     chars = { [FOREVER_OWN] = OUTING_CHARACTER },
@@ -5422,6 +5436,89 @@ test("the_lure_controls_follow_the_skill_line_and_each_other", function()
     ns.RegisterRefresh(function() repaints = repaints + 1 end)
     S.panel.callbacks["FishTips_lureReminders"]()
     assertEq(repaints, 1, "changing the reminders in the panel repaints the window")
+  end
+  check(loadAddon)
+  check(loadForever)
+end)
+
+-- The NEW label. The game's row asks a control whether to show it and, having shown it,
+-- tells the control so. drawn() does the same, and says whether the label was shown.
+local function isNew(S, key) return S.panel.byKey[key]:IsNewTagShown() end
+
+local function drawn(S, key)
+  local c = S.panel.byKey[key]
+  if not c:IsNewTagShown() then return false end
+  c:MarkSettingAsSeen()
+  return true
+end
+
+-- Saved data from a version that had no lure options: settings, and nothing seen.
+local function updatingDB() return { version = 1, chars = {}, settings = { autoLoot = true } } end
+
+-- The next login or /reload on the same saved data.
+local function nextSession(load, db)
+  local _, S = load({ db = db })
+  return S
+end
+
+test("new_options_carry_the_new_label_for_a_player_who_updates", function()
+  local function check(load)
+    local db = updatingDB()
+    local ns, S = load({ db = db })
+    assertEq(isNew(S, "lureReminders"), true, "an option this release adds")
+    assertEq(isNew(S, "lureSound"), true)
+    for _, c in ipairs(S.panel.controls) do
+      if c.key ~= "lureReminders" and c.key ~= "lureSound" then
+        assertEq(c:IsNewTagShown(), false, c.key .. " is not new")
+      end
+    end
+    assertSame(ns.GetSettings().seenOptions, {}, "nothing is seen until a row is drawn")
+    assertEq(drawn(S, "lureReminders"), true)
+    assertSame(db.settings.seenOptions, { lureReminders = true },
+      "a drawn row is remembered in the saved settings, on its own")
+    assertEq(isNew(S, "lureReminders"), true, "and keeps its label for the rest of the session")
+    S = nextSession(load, db)
+    assertEq(isNew(S, "lureReminders"), false, "its row was on screen last session")
+    assertEq(isNew(S, "lureSound"), true, "this one's never was")
+    assertEq(drawn(S, "lureSound"), true)
+    S = nextSession(load, db)
+    assertEq(isNew(S, "lureSound"), false)
+    assertSame(db.settings.seenOptions, { lureReminders = true, lureSound = true })
+  end
+  check(loadAddon)
+  check(loadForever)
+end)
+
+test("a_first_install_has_no_new_labels", function()
+  local function check(load)
+    local ns, S = load({})
+    for _, c in ipairs(S.panel.controls) do
+      assertEq(c:IsNewTagShown(), false, c.key .. ": every option is new to this player, so none is marked")
+    end
+    assertSame(ns.GetSettings().seenOptions, { lureReminders = true, lureSound = true },
+      "recorded as seen, so the next login marks none either")
+    S = nextSession(load, _G.FishTipsDB)
+    assertEq(isNew(S, "lureReminders"), false)
+    assertEq(isNew(S, "lureSound"), false)
+  end
+  check(loadAddon)
+  check(loadForever)
+end)
+
+test("the_seen_options_are_sanitized", function()
+  local function check(load)
+    local db = updatingDB()
+    db.settings.seenOptions = "junk"
+    local ns, S = load({ db = db })
+    assertSame(ns.GetSettings().seenOptions, {}, "a malformed list is started over")
+    assertEq(isNew(S, "lureSound"), true)
+    db = updatingDB()
+    db.settings.seenOptions = { lureSound = true, anEarlierOption = true }
+    ns, S = load({ db = db })
+    assertSame(ns.GetSettings().seenOptions, { lureSound = true },
+      "a key no option is flagged with is dropped")
+    assertEq(isNew(S, "lureSound"), false)
+    assertEq(isNew(S, "lureReminders"), true)
   end
   check(loadAddon)
   check(loadForever)
