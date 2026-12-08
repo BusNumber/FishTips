@@ -28,7 +28,7 @@ read_globals = {
   "UnitGUID",  -- the player's own, as proof that a first-name-only entry is this character's
   "C_Map", "C_AddOns", "C_Spell",
   "GetNumLootItems", "GetLootSlotLink", "GetLootSlotInfo", "LootSlot", "IsFishingLoot",
-  -- Deliberately NOT listed: the legacy item/currency/sound globals 12.1.5 removed with the
+  -- Deliberately NOT listed: the legacy item/currency/sound globals 12.1.5 removed from the
   -- Blizzard_Deprecated* shims (GetItemInfo, GetItemInfoInstant, GetItemIcon, ...), nor the
   -- legacy spell global GetSpellInfo (gone with the 11.x spell shims; C_Spell.GetSpellName
   -- is the only resolver) -- so lint fails on any reintroduction, in UI.lua too (which the
@@ -43,5 +43,6 @@ read_globals = {
   "GetLocale",  -- the client's language (Locale.lua picks which locale is shown)
   "issecretvalue",  -- Score.lua: a journal text the client won't hand out is skipped
   "C_SkillInfo",  -- Skill.lua: the Fishing skill line's rank, bonus and cap
+  "GetInventoryItemID", "C_PaperDollInfo",  -- Skill.lua: the pole in its slot, and the lure on it
   "GetAchievementCriteriaInfo",  -- dev-only cross-check of the score total (/ft scoredebug)
 }

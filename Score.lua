@@ -209,7 +209,6 @@ end
 -- A journal entry's text, or nil while the client hasn't loaded it (it comes back
 -- empty until then) or won't hand it out.
 local function describe(spellID)
-  if not (C_Spell and C_Spell.GetSpellDescription) then return nil end
   local text = C_Spell.GetSpellDescription(spellID)
   if text == nil or isSecret(text) or type(text) ~= "string" or text == "" then return nil end
   return text
@@ -218,7 +217,7 @@ end
 -- Nothing announces a changed score, so every re-read first asks the client to load the
 -- entry again.
 local function request(spellID)
-  if C_Spell and C_Spell.RequestLoadSpellData then C_Spell.RequestLoadSpellData(spellID) end
+  C_Spell.RequestLoadSpellData(spellID)
 end
 
 local function rankUpEntry(itemID, w, score, rank, rankName)
@@ -475,10 +474,8 @@ function ns.ScoreDebug()
   local totalText = describe(TOTAL_SPELL)
   local totalLines = totalText and linesOf(totalText) or {}
   local criterion = "?"
-  if GetAchievementCriteriaInfo then
-    local ok, _, _, _, quantity, required = pcall(GetAchievementCriteriaInfo, GOAL_ACHIEVEMENT, 1)
-    if ok then criterion = tostring(quantity) .. "/" .. tostring(required) end
-  end
+  local ok, _, _, _, quantity, required = pcall(GetAchievementCriteriaInfo, GOAL_ACHIEVEMENT, 1)
+  if ok then criterion = tostring(quantity) .. "/" .. tostring(required) end
   print(('  total: "%s" -> %s, sum of fish %.1f, achievement %s'):format(
     visible(totalLines[#totalLines] or "(no text)"), tostring(total), sum, criterion))
 end

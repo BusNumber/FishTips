@@ -35,7 +35,7 @@ A few dev-only commands help you work without fishing for an hour.
 |---|---|
 | `/ft demo on\|off` | Fills the stats window with a sample dataset. It never writes to the catch history. The sample fish use real Midnight item IDs, so with Auctionator installed the price overlay shows live prices in demo mode too. |
 | `/ft castdebug` | Prints the live cast state (mode, the resolved Fishing spell name, the bound keys) and, while on, logs when the double-click arms. Tells a trigger that didn't fire from a cast that didn't cast. |
-| `/ft alerttest` | Plays the alert sound and prints both chat-line shapes without fishing. It previews delivery only, so it ignores the alert settings. |
+| `/ft alerttest` | Plays the alert sound and prints both chat-line shapes without fishing, then does the same for a lure reminder, which has a sound of its own. It previews delivery only, so it ignores the alert settings. |
 | `/ft alertall` | Makes every recorded catch alert through the real loot pipeline. In memory only: it clears at logout or `/reload`. It lowers the quality threshold but doesn't bypass the **Alert on rare catches** checkbox. |
 | `/ft locale <code>` | Shows the addon in another registered language after a `/reload`, whatever the client's language. `/ft locale default` returns to the normal order, and bare `/ft locale` lists what is registered. |
 | `/ft scoredebug` | Prints what the Fishing Journal's text says for every scoring fish and for the total, with color codes visible, next to what the addon read from it. While on, it also logs the events that make it re-read a fish. The first thing to look at when a rank or score seems wrong. Retail only: WoW: Forever has no Anglin' Score, and the command doesn't exist there. |
@@ -51,7 +51,7 @@ A few dev-only commands help you work without fishing for an hour.
   guarded branch in the existing files, never a second copy of anything. Only `Core.lua`
   knows which game it is; the other files read what it exports about the game
   (`ns.HAS_ANGLIN_SCORE`, `ns.PRICE_DETAIL`). A function that exists in only one of the
-  games is checked for before it is called.
+  games is checked for before it is called; one that both have is called plainly.
 - Display text never goes inline. Every string the addon shows is a key in
   `Locales/enUS.lua`, read as `L.KEY` and never as `L[expr]` (the test suite checks keys
   by scanning the source).
@@ -76,21 +76,23 @@ luajit tests/run_tests.lua      # the test suite
 
 CI runs all three on every push and pull request.
 
-The suite loads the real `Locale.lua`, `Locales/enUS.lua`, `Core.lua`, `Score.lua`,
-`Skill.lua` and `Settings.lua` (it reads the list from the TOC) against small WoW API stubs in
-`tests/wow_stubs.lua`,
+The suite loads every file the TOC lists except `UI.lua` (it reads the list from the
+TOC) against small WoW API stubs in `tests/wow_stubs.lua`,
 then drives real game events through the addon's own handlers. Each test boots a fresh
 addon world: Retail by default, WoW: Forever when its setup hook calls `stubs.forever()`
 (the suite's `loadForever` helper does that and enters the world). It asserts the invariants
 DESIGN.md promises: the Warband total is the sum of the characters, each loot window is
 recorded once, the junk filter agrees across every seam, the session rules, the alert
-gates, the pricing math, how the Fishing Journal's text is read, and the string table.
+gates, the pricing math, how the Fishing Journal's text is read, the lure on the pole,
+when the double-click arms, and the string table.
 
-`UI.lua` and `Casting.lua` are not loaded. Rendering and secure bindings can't be
-stubbed in a meaningful way, so anything about them is checked in the game.
+`UI.lua` is not loaded: rendering can't be stubbed in a meaningful way, so anything
+about the window is checked in the game. `Casting.lua` is loaded against stubs that
+only record what it asks the game to bind. They prove its timing and its guards.
+Whether a binding really casts, and that nothing taints it, is checked in the game.
 
-- **Changing data-layer behavior? Add a test.** If both games share the behavior, add
-  one in a WoW: Forever world too, next to the Retail behavior it must leave alone.
+- **Changing behavior outside `UI.lua`? Add a test.** If both games share the behavior,
+  add one in a WoW: Forever world too, next to the Retail behavior it must leave alone.
 - **Adding display text? Add a key to `Locales/enUS.lua`.** The suite fails until the
   code reads the key, and a key nothing reads fails too.
 - **Using a WoW global?** Lint fails on any that isn't whitelisted in `.luacheckrc`.
@@ -172,8 +174,9 @@ touch what you changed, with script errors on, and say in the PR what you checke
 - [ ] **Casting off** (the default) changes nothing: hover outline, mouselook, character
       turning and right-click interact all behave as without the addon.
 - [ ] **Casting on.** The keybind casts. A double right-click over water casts, while a
-      single right-click still interacts and mouselooks. No "action blocked" errors, in
-      or out of combat, or after `/reload`.
+      single right-click still interacts and mouselooks, and a double right-click on a
+      bag or another window does nothing. No "action blocked" errors, in or out of
+      combat, or after `/reload`.
 - [ ] **A catch.** Clicking the bobber loots everything and records each item once,
       under the right zone and subzone.
 - [ ] **Other loot is left alone.** Killing a mob or opening a chest, even right after
@@ -192,16 +195,18 @@ touch what you changed, with script errors on, and say in the PR what you checke
 - [ ] **The catch list.** Hover shows the item tooltip, shift-click links it in chat,
       the wheel scrolls a long list, and dragging from a row moves the window.
 - [ ] **Options.** The panel renders, every control takes effect without a `/reload`,
-      nested controls gray out with their parent, and **Defaults** resets everything.
-- [ ] **Alerts.** `/ft alerttest` plays the sound and prints both lines. A real
+      nested controls gray out with their parent, the two Auctionator options gray out
+      without it, and **Defaults** resets everything.
+- [ ] **Alerts.** `/ft alerttest` plays both sounds and prints their lines. A real
       rare-or-better catch plays one sound per loot window.
 - [ ] **With and without Auctionator.** Prices and gold per hour appear only with it
       installed, in the Session view. Without it there are no errors.
 - [ ] **Anglin' Score.** A fish with a catch rank shows it with its score, the Warband
       total sits above the footer, and with **Show Anglin' Score** off none of it shows.
 - [ ] **Fishing skill.** The line under the location matches the game's own skill
-      display, follows a lure going on and off, and gains the up arrow after a skill-up.
-      **Show fishing skill** on **Disabled** leaves the one-line location box.
+      display, shows a lure's minutes and says when it runs out, and gains the
+      up arrow after a skill-up. **Show fishing skill** on **Disabled** leaves the
+      one-line location box.
 - [ ] **WoW: Forever.** Run the pass on that client too, with a fishing pole equipped
       and without the Anglin' Score line. The character list shows first names and ends
       with **Account**, prices read in silver and copper, and the options have no

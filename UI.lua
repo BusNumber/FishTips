@@ -31,7 +31,13 @@ local INNER = WIN_W - 2 * PAD
 -- (audition it in-game with /ft alerttest); played on the SFX channel, once
 -- per loot window. Ear-test alternates: UI_RAID_LOOT_TOAST_LESSER_ITEM_WON,
 -- UI_LEGENDARY_LOOT_TOAST.
-local ALERT_SOUND = SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST
+local ALERT_SOUND = SOUNDKIT.UI_EPICLOOT_TOAST
+
+-- The lure reminders' sound. Not the fanfare above: that one means a rare catch, and a
+-- player who hears it looks for one. The same kind of one-line swap, and /ft alerttest
+-- plays it too. Ear-test alternates, all in both games: ALARM_CLOCK_WARNING_2,
+-- ALARM_CLOCK_WARNING_3, IG_QUEST_LIST_COMPLETE.
+local LURE_SOUND = SOUNDKIT.MAP_PING
 
 -- Theme palettes. Colors are 0-1 RGB(A). accentText is the readable on-accent text color.
 local PALETTES = {
@@ -166,7 +172,7 @@ local rowPool = newPool(function()
       GameTooltip:AddLine(" ")
       for i = 1, #lines do
         local line = lines[i]
-        local c = line.rank and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[line.rank]
+        local c = line.rank and ITEM_QUALITY_COLORS[line.rank]
         GameTooltip:AddDoubleLine(line.left, line.right, 1, 0.82, 0,
           c and c.r or 1, c and c.g or 1, c and c.b or 1)
       end
@@ -226,7 +232,7 @@ local function bodyIcon(parent, itemID, dim)
   local t = texPool.Acquire(parent)
   t:SetDrawLayer("ARTWORK")
   t:SetTexCoord(0.07, 0.93, 0.07, 0.93)  -- trim the baked icon border
-  t:SetTexture(C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(itemID) or 134400)
+  t:SetTexture(C_Item.GetItemIconByID(itemID) or 134400)
   local v = dim and 0.36 or 1  -- junk icons recede like junk names
   t:SetVertexColor(v, v, v)
   return t
@@ -254,7 +260,7 @@ local function bodyBorder(frame, c)
 end
 
 local function qcolor(q)
-  local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q or 1]
+  local c = ITEM_QUALITY_COLORS[q or 1]
   if c then return c.r, c.g, c.b end
   return 1, 1, 1
 end
@@ -614,12 +620,15 @@ local function renderScoreLine(body, p, y)
 end
 
 -- The Fishing skill, a quiet second line inside the location box of both layouts:
--- "Midnight Fishing 285 (+8) / 300" (worded in Skill.lua), and in the Session view the
--- points gained this session at the right, behind the green up arrow the rows use for
--- "rose this session". A box with this line is SKILL_LINE_H taller. `width` is the room
--- from x to the box's right padding; a long name gives way to the gain, never the
--- other way round.
+-- "Midnight Fishing 285 (+8) / 300" (worded in Skill.lua), then the lure tag when the
+-- line has one ("Lure 8m"), and in the Session view the points gained this session at
+-- the right, behind the green up arrow the rows use for "rose this session". A box with
+-- this line is SKILL_LINE_H taller. `width` is the room from x to the box's right
+-- padding; a long name gives way to the tag and the gain, never the other way round.
 local SKILL_LINE_H = 16
+-- The lure tag by its tone: plain while there is time, amber in the last minute, red
+-- once the lure is gone.
+local LURE_COLOR = { soon = { 1, 0.82, 0 }, gone = { 1, 0.35, 0.3 } }
 local function renderSkillLine(box, p, sk, x, y, width)
   local text = bodyFS(box, 11, p.textSecondary)
   text:SetPoint("TOPLEFT", x, y); text:SetWordWrap(false)
@@ -634,7 +643,17 @@ local function renderSkillLine(box, p, sk, x, y, width)
     up:SetPoint("RIGHT", gain, "LEFT", -3, 0)
     room = width - gain:GetStringWidth() - 12 - 10  -- the number, its arrow, a gap
   end
+  -- The tag follows the skill text wherever that ends, so it sits in the same place in
+  -- both views. Its width is taken out of the text's room before the text is fitted.
+  local tag, tone = ns.SkillLureText(sk)
+  local lure
+  if tag then
+    lure = bodyFS(box, 11, LURE_COLOR[tone] or p.textPrimary)
+    lure:SetWordWrap(false); lure:SetText(tag)
+    room = room - lure:GetStringWidth() - 10
+  end
   if text:GetStringWidth() > room then text:SetWidth(room) end
+  if lure then lure:SetPoint("LEFT", text, "RIGHT", 10, 0) end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1316,7 +1335,7 @@ ef:SetScript("OnEvent", function()
   ns.RegisterRefresh(function()
     if refreshPending then return end
     refreshPending = true
-    if C_Timer and C_Timer.After then C_Timer.After(0, flushRefresh) else flushRefresh() end
+    C_Timer.After(0, flushRefresh)
   end)
   ns.RegisterFishingStart(function()
     local s = ns.GetSettings and ns.GetSettings()
@@ -1329,15 +1348,19 @@ ef:SetScript("OnEvent", function()
   -- ShowWindow, no autoShown/autoSuppressed -- an alert must not fight
   -- close-beats-auto-open or auto-hide.
   ns.RegisterCatchAlert(function(items)
-    -- A payload marked silent (a rank-up, unless its sound is turned on) only prints.
-    if ALERT_SOUND and PlaySound and not items.silent then PlaySound(ALERT_SOUND, "SFX") end
+    -- A payload marked silent (a rank-up or a lure notice whose sound is turned off) only
+    -- prints. A lure notice asks for its own sound, so the fanfare keeps meaning a catch.
+    if not items.silent then
+      PlaySound(items.sound == "lure" and LURE_SOUND or ALERT_SOUND, "SFX")
+    end
     for i = 1, #items do
       local it = items[i]
       local label = it.link or it.name or ("item:" .. tostring(it.itemID))
-      -- A rank-up entry (Score.lua) brings its own finished line. A value-qualified entry
-      -- carries `value` (stack copper) and the line states it -- without the number, a
-      -- white-quality alert would read like a bug.
-      if it.rankUp then
+      -- An entry with a finished line (a rank-up from Score.lua, a lure notice from
+      -- Skill.lua) is printed as it is. A value-qualified entry carries `value` (stack
+      -- copper) and the line states it -- without the number, a white-quality alert would
+      -- read like a bug.
+      if it.line then
         ns.Say(it.line)
       elseif it.value then
         if (it.count or 1) > 1 then

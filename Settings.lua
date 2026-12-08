@@ -34,6 +34,8 @@ local DEFAULTS = {
   sortJunkLast = true,      -- with junk shown, sort gray catches below every non-junk catch
   listIcons = true,         -- show item icons in the stats window catch list
   fishingSkill = "untilmaxed", -- the skill line in the window: "untilmaxed" | "always" | "off" (read live by Skill.lua)
+  lureReminders = "auto",   -- who is told about a missing lure: "auto" (a player who uses lures) | "always" | "off" (read live by Skill.lua); needs fishingSkill
+  lureSound = true,         -- play the lure sound with those reminders; needs lureReminders
   auctionatorPrices = true, -- show session gold values from Auctionator (only renders if it's installed)
   priceDetail = "gold",     -- price precision: "gold" | "goldsilver" | "all" (picker deferred; pinned to gold)
   autoOpen = "full",        -- on fishing start, show: "off" | "full" (window) | "collapsed" (strip)
@@ -102,6 +104,10 @@ local function applyDefaults(s)
   if s.fishingSkill ~= "untilmaxed" and s.fishingSkill ~= "always" and s.fishingSkill ~= "off" then
     s.fishingSkill = DEFAULTS.fishingSkill
   end
+  if s.lureReminders ~= "auto" and s.lureReminders ~= "always" and s.lureReminders ~= "off" then
+    s.lureReminders = DEFAULTS.lureReminders
+  end
+  if type(s.lureSound) ~= "boolean" then s.lureSound = DEFAULTS.lureSound end
   if type(s.auctionatorPrices) ~= "boolean" then s.auctionatorPrices = DEFAULTS.auctionatorPrices end
   -- The precision picker isn't shipped yet (its options control is hidden), so everyone is
   -- pinned to the game's own precision for now: whole gold, or down to the copper where
@@ -187,9 +193,17 @@ local function SkillOptions()
   return c:GetData()
 end
 
+local function LureOptions()
+  local c = Settings.CreateControlTextContainer()
+  c:Add("auto",   L.CHOICE_LURE_AUTO)
+  c:Add("always", L.CHOICE_LURE_ALWAYS)
+  c:Add("off",    L.CHOICE_LURE_OFF)
+  return c:GetData()
+end
+
 -- defined via the forward-declared local so ns.InitSettings (above) can call it.
 function RegisterPanel()
-  if categoryID or not (Settings and Settings.RegisterVerticalLayoutCategory) then return end
+  if categoryID then return end  -- registered once
   local category, layout = Settings.RegisterVerticalLayoutCategory("Fish & Tips")
   categoryID = category:GetID()
 
@@ -234,25 +248,29 @@ function RegisterPanel()
   local alertQualityInit = Settings.CreateDropdown(category, Register("alertQuality", L.OPT_ALERT_QUALITY),
     AlertQualityOptions, L.OPT_ALERT_QUALITY_TIP)
   -- A real dependency (the threshold is meaningless with alerts off), so the gray-out
-  -- tells the truth -- unlike the Auctionator case below, nesting is wanted here.
+  -- tells the truth, and nesting under its checkbox shows what it depends on.
   alertQualityInit:SetParentInitializer(alertsInit, function() return settings.catchAlerts end)
   -- Value alerts: a second, independent alert path (rare-quality != valuable) --
   -- independent of catchAlerts AND of the "Show Auctionator prices" display setting;
-  -- its only external requirement is Auctionator itself. A PLAIN top-level checkbox
-  -- like "Show Auctionator prices": another addon's presence isn't a setting, so
-  -- there is nothing to truthfully nest/gray under. Without Auctionator it's simply
-  -- inert; the tooltip says so.
+  -- its only external requirement is Auctionator itself. Another addon's presence isn't
+  -- a setting to nest under, so the checkbox stays top-level and is grayed out by a
+  -- predicate of its own while Auctionator is missing: it could do nothing then. The
+  -- tooltip, which still shows on a grayed-out control, names the requirement.
   local valueInit = Settings.CreateCheckbox(category,
     Register("valueAlerts", L.OPT_VALUE_ALERTS),
     L.OPT_VALUE_ALERTS_TIP)
+  valueInit:AddModifyPredicate(ns.HasAuctionator)
   local valueOptions = Settings.CreateSliderOptions(10, 1000, 10)
   valueOptions:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right,
     function(value) return L.UNIT_GOLD:format(value) end)
   local valueGoldInit = Settings.CreateSlider(category,
     Register("alertValueGold", L.OPT_ALERT_VALUE),
     valueOptions, L.OPT_ALERT_VALUE_TIP)
-  -- This nesting IS truthful: with value alerts off the threshold has no effect.
-  valueGoldInit:SetParentInitializer(valueInit, function() return settings.valueAlerts end)
+  -- With value alerts off the threshold has no effect, and neither has it while its
+  -- checkbox is grayed out for want of Auctionator.
+  valueGoldInit:SetParentInitializer(valueInit, function()
+    return settings.valueAlerts and ns.HasAuctionator()
+  end)
 
   -- Anglin' Score -------------------------------------------------------------------------
   -- Only in a game that has it: a section whose two controls could do nothing is not
@@ -340,17 +358,36 @@ function RegisterPanel()
   end)
   -- The Fishing skill line. Top-level, and offered in both games: it depends on no other
   -- setting. Skill.lua starts or stops reading on the change, then repaints.
-  Settings.CreateDropdown(category, Register("fishingSkill", L.OPT_SKILL), SkillOptions,
-    L.OPT_SKILL_TIP)
+  local skillInit = Settings.CreateDropdown(category, Register("fishingSkill", L.OPT_SKILL),
+    SkillOptions, L.OPT_SKILL_TIP)
   Settings.SetOnValueChangedCallback(addonName .. "_fishingSkill", function()
     if ns.SkillSettingChanged then ns.SkillSettingChanged() end
   end)
+  -- The lure is part of that line, so both of its controls nest under it: with the line
+  -- Disabled nothing about a lure is read. Skill.lua reads both live; the repaint is for
+  -- the "No lure" tag, which the choice can add or take away.
+  local function skillShown() return settings.fishingSkill ~= "off" end
+  local lureInit = Settings.CreateDropdown(category, Register("lureReminders", L.OPT_LURE),
+    LureOptions, L.OPT_LURE_TIP)
+  lureInit:SetParentInitializer(skillInit, skillShown)
+  Settings.SetOnValueChangedCallback(addonName .. "_lureReminders", function()
+    if ns.FireRefresh then ns.FireRefresh() end
+  end)
+  -- The sound depends on the reminders as well. A control has one parent, and a nested
+  -- row is looked at again only when its parent's setting changes, so this one also asks
+  -- to be looked at again when the reminders' setting does.
+  local lureSoundInit = Settings.CreateCheckbox(category, Register("lureSound", L.OPT_LURE_SOUND),
+    L.OPT_LURE_SOUND_TIP)
+  lureSoundInit:SetParentInitializer(skillInit, function()
+    return skillShown() and settings.lureReminders ~= "off"
+  end)
+  lureSoundInit:AddEvaluateStateCVar(addonName .. "_lureReminders")
   -- Auctionator integration: show session gold values. On by default, but only ever renders when
-  -- Auctionator is installed (ns.PricingActive gates on the API being present). Kept a plain
-  -- top-level checkbox -- the only way to gray a Settings control out (SetParentInitializer)
-  -- visually nests it under another, which we don't want. Without Auctionator it's simply inert.
-  Settings.CreateCheckbox(category, Register("auctionatorPrices", L.OPT_PRICES),
+  -- Auctionator is installed (ns.PricingActive gates on the API being present). Top-level, and
+  -- grayed out by its own predicate while Auctionator is missing, like the value-alert checkbox.
+  local pricesInit = Settings.CreateCheckbox(category, Register("auctionatorPrices", L.OPT_PRICES),
     L.OPT_PRICES_TIP)
+  pricesInit:AddModifyPredicate(ns.HasAuctionator)
   Settings.SetOnValueChangedCallback(addonName .. "_auctionatorPrices", function()
     if ns.FireRefresh then ns.FireRefresh() end
   end)
@@ -373,9 +410,7 @@ function RegisterPanel()
 end
 
 function ns.OpenConfig()
-  if categoryID and Settings and Settings.OpenToCategory then
-    Settings.OpenToCategory(categoryID)
-  end
+  if categoryID then Settings.OpenToCategory(categoryID) end
 end
 
 -- ---------------------------------------------------------------------------
@@ -459,13 +494,21 @@ SlashCmdList["FISHTIPS"] = function(msg)
       else
         say("alerts rank: on | off  (currently " .. (settings.rankSound and "on" or "off") .. ")")
       end
+    elseif sub == "lure" then
+      if arg == "on" or arg == "off" then
+        settings.lureSound = (arg == "on")
+        say(L.CHAT_SET_LURE_SOUND:format(arg))
+      else
+        say("alerts lure: on | off  (currently " .. (settings.lureSound ~= false and "on" or "off") .. ")")
+      end
     else
-      say("alerts: on | off | rare | epic | value ..." .. (hasScore and " | rank ..." or "") .. "  (currently "
+      say("alerts: on | off | rare | epic | value ..." .. (hasScore and " | rank ..." or "") .. " | lure ...  (currently "
         .. (settings.catchAlerts ~= false and "on" or "off")
         .. ", " .. (settings.alertQuality or "rare")
         .. "; value " .. (settings.valueAlerts and "on" or "off")
         .. ", " .. (settings.alertValueGold or 100) .. "g"
-        .. (hasScore and ("; rank sound " .. (settings.rankSound and "on" or "off")) or "") .. ")")
+        .. (hasScore and ("; rank sound " .. (settings.rankSound and "on" or "off")) or "")
+        .. "; lure sound " .. (settings.lureSound ~= false and "on" or "off") .. ")")
     end
   elseif cmd == "score" and hasScore then
     if rest == "on" or rest == "off" then
@@ -488,6 +531,8 @@ SlashCmdList["FISHTIPS"] = function(msg)
         { itemID = 238383, name = "Eversong Trout", quality = 3, count = 1 },
         { itemID = 238366, name = "Lynxfish", quality = 1, count = 2, value = 2440000 },
       })
+      -- And a lure notice, which has a sound of its own.
+      ns.FireCatchAlert({ sound = "lure", { line = L.CHAT_LURE_OUT } })
     end
     say("alert test fired.")
   elseif cmd == "alertall" then
@@ -535,6 +580,14 @@ SlashCmdList["FISHTIPS"] = function(msg)
     else
       say("skill: untilmaxed | always | off  (currently " .. (settings.fishingSkill or "untilmaxed") .. ")")
     end
+  elseif cmd == "lure" then
+    if rest == "auto" or rest == "always" or rest == "off" then
+      settings.lureReminders = rest
+      if ns.FireRefresh then ns.FireRefresh() end
+      say(L.CHAT_SET_LURE:format(rest))
+    else
+      say("lure: auto | always | off  (currently " .. (settings.lureReminders or "auto") .. ")")
+    end
   elseif cmd == "auc" then
     if rest == "on" or rest == "off" then
       settings.auctionatorPrices = (rest == "on")
@@ -580,8 +633,8 @@ SlashCmdList["FISHTIPS"] = function(msg)
     if ns.SetDemo then ns.SetDemo(on) end
     say("demo data " .. (on and "on." or "off."))
   else
-    say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  "
+    say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  alerts lure on|off  |  "
       .. (hasScore and "alerts rank on|off  |  score on|off  |  " or "")
-      .. "junk on|off  |  junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  auc on|off  |  demo on|off")
+      .. "junk on|off  |  junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  lure auto|always|off  |  auc on|off  |  demo on|off")
   end
 end

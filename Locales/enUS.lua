@@ -71,6 +71,12 @@ L["SKILL_LINE"]       = "%s %d / %d"     -- "Fishing 7 / 75"
 L["SKILL_LINE_BONUS"] = "%s %d %s / %d"  -- "Midnight Fishing 285 (+8) / 300"
 L["SKILL_BONUS"]      = "(+%d)"          -- that bonus
 
+-- The lure on the fishing pole, after the skill on the same line: the whole minutes it
+-- has left, its last minute, and what stands there once the session's lure is gone.
+L["SKILL_LURE"]      = "Lure %dm"
+L["SKILL_LURE_SOON"] = "Lure <1m"
+L["SKILL_NO_LURE"]   = "No lure"
+
 L["ZONES_TITLE"] = "Top zones" -- Lifetime view's chart of the zones with the most catches
 L["ZONES_EMPTY"] = "No zones tracked yet."
 
@@ -112,6 +118,11 @@ L["ALERT_CATCH_COUNT_VALUE"] = "Nice catch: %s x%d (~%s)"
 -- game's own word), and its Anglin' Score.
 L["ALERT_RANK_UP"] = "%s is now %s (%s)"
 
+-- The two lure reminders: the lure on the fishing pole ran out, and fishing started or
+-- resumed without one.
+L["CHAT_LURE_OUT"] = "your lure ran out."
+L["CHAT_NO_LURE"]  = "you're fishing without a lure."
+
 -- Printed once per login if the Fishing Journal's text for a fish just caught could not be
 -- made sense of. A should-never-happen case (the game's text changed shape), hence the report.
 L["CHAT_SCORE_UNREADABLE"] = "couldn't read a fish's Anglin' Score from the Fishing Journal. This shouldn't happen -- please report it so we can look into it."
@@ -142,6 +153,8 @@ L["CHAT_SET_JUNK"]          = "junk items %s."
 L["CHAT_SET_JUNK_SORT"]     = "junk sort %s."
 L["CHAT_SET_ICONS"]         = "list icons %s."
 L["CHAT_SET_SKILL"]         = "fishing skill: %s."
+L["CHAT_SET_LURE"]          = "lure reminders: %s."
+L["CHAT_SET_LURE_SOUND"]    = "lure sound %s."
 L["CHAT_SET_PRICES"]        = "auctionator prices %s."
 L["CHAT_SET_THEME"]         = "theme set to %s."
 
@@ -177,6 +190,9 @@ L["CHOICE_OPEN_COMPACT"]     = "Compact view"
 L["CHOICE_SKILL_UNMAXED"]    = "Until maxed"
 L["CHOICE_SKILL_ALWAYS"]     = "Always"
 L["CHOICE_SKILL_OFF"]        = "Disabled"
+L["CHOICE_LURE_AUTO"]        = "When I use lures"
+L["CHOICE_LURE_ALWAYS"]      = "Always"
+L["CHOICE_LURE_OFF"]         = "Disabled"
 
 -- The value shown beside a slider: seconds, gold, minutes.
 L["UNIT_SECONDS"] = "%.2fs"
@@ -228,7 +244,11 @@ L["OPT_SORT_JUNK_TIP"]     = "Keep gray (junk) catches at the bottom of the catc
 L["OPT_LIST_ICONS"]        = "Show item icons"
 L["OPT_LIST_ICONS_TIP"]    = "Show each catch's item icon in the stats window list."
 L["OPT_SKILL"]             = "Show fishing skill"
-L["OPT_SKILL_TIP"]         = "Show your fishing skill under the location in the stats window, with any bonus from lures and gear and how much it rose this session. \"Until maxed\" drops the line once the skill can't go any higher."
+L["OPT_SKILL_TIP"]         = "Show your fishing skill under the location in the stats window, with any bonus from lures and gear, the time left on your lure, and how much the skill rose this session. \"Until maxed\" drops the line once the skill can't go any higher, unless it has something to say about your lure."
+L["OPT_LURE"]              = "Lure reminders"
+L["OPT_LURE_TIP"]          = "Tell you in chat when your lure runs out, and when you start or resume fishing without one, and mark the skill line \"No lure\". \"When I use lures\" does it only if this fishing session or your last one had a lure. \"Always\" does it whenever your fishing pole has none. The time left on a lure shows either way."
+L["OPT_LURE_SOUND"]        = "Play a sound with lure reminders"
+L["OPT_LURE_SOUND_TIP"]    = "Play a short sound with each lure reminder, so it reaches you when you aren't watching chat."
 L["OPT_PRICES"]            = "Show Auctionator prices"
 L["OPT_PRICES_TIP"]        = "Show estimated gold value (from Auctionator) for the current session. Requires the Auctionator addon."
 

@@ -1,7 +1,7 @@
 ## Interface: 120107, 16001
 ## Title: Fish & Tips
 ## Notes: Per-location catch tracking with fishing-only auto-loot, double-right-click cast, and Auctionator price integration.
-## Version: 1.8.0
+## Version: 1.9.0
 ## Author: BusNumber
 ## Category: Professions
 ## IconTexture: Interface\Icons\inv_fishingpole_05

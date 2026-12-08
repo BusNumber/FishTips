@@ -5,7 +5,7 @@ worth, live, while you're still standing in the pool.
 ```
 Fish & Tips — this session                  78 casts · 284 catches/hr
   Voidstorm — Oceanic Vortex
-  Midnight Fishing 285 (+8) / 300           ▲ 3
+  Midnight Fishing 285 (+28) / 300  Lure 8m    ▲ 3
     🐟 Hollow Grouper ........ 23 (32%)   ▲ Pike 81.2
     🐟 Shimmersiren .......... 18 (25%)   Trophy
     🐟 Null Voidfish ......... 15 (21%)   Minnow 76.4
@@ -23,9 +23,12 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
 - **Anglin' Score and catch ranks.** Chasing Briny? Every ranked fish in your list shows
   its catch rank and Anglin' Score, with your Warband total toward 2,500 right under the
   list. No more opening the Fishing Journal after every catch.
-- **Fishing skill in the window.** Track your fishing skill, with the bonus from your 
-  lure and gear, so you see the moment a lure runs out. Still leveling? It counts the 
+- **Fishing skill and lure timer.** See your fishing skill with the bonus from your
+  lure and gear, and how many minutes the lure has left. Still leveling? It counts the
   points you've gained this session.
+- **Lure reminders.** A chat line and a short sound when your lure runs out, and a
+  nudge when you start or resume fishing without one. It only speaks up if you fish
+  with lures. Set it to always, or turn it off, in the options.
 - **Fishing-only auto-loot.** Click the bobber and everything is looted for you. Mobs
   and chests are left alone. Because the addon does the looting itself, your counts
   stay exact; no fish slips past the counter. Turn auto-loot off and it still tracks
@@ -48,8 +51,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
   threshold and any fish worth that much gets the same fanfare, with its value right
   in the chat line. Off until you turn it on; uses Auctionator prices.
 - **Cast your way.** A keybind, the classic double-right-click on the water, both, or
-  off (the default). Pick a mode in the options; casting runs through Blizzard's
-  standard secure bindings.
+  off (the default). The double-click only counts on the world, so right-clicking
+  through your bags never casts. Pick a mode in the options; casting runs through
+  Blizzard's standard secure bindings.
 - **WoW: Forever too.** The same tracking, auto-loot, sessions and alerts.
 
 The stats window opens with `/ft` or from the minimap's addon drawer: left-click for

@@ -22,7 +22,7 @@ local _, ns = ...
 -- setting values, and slash tokens are the same in every language.
 
 local BASE = "enUS"
-local clientCode = GetLocale and GetLocale() or BASE
+local clientCode = GetLocale()
 
 local locales = {}    -- code -> { KEY = "text" }, filled by the Locales/ files
 ns.locales = locales

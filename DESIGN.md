@@ -63,6 +63,9 @@ it.
   left out, as in the game's own money text.
 - **A fishing pole has to be equipped to cast.** That is the game's rule, and the game
   says so when a cast fails for it. The addon doesn't equip one.
+- **The pole is a weapon.** It goes in the main hand, where Retail has a slot for the
+  fishing tool alone. That slot is where each game's lure is read, and in Forever the
+  item there is first checked for being a pole (see [Lures](#lures)).
 - **Fishing is one skill, capped by training.** Retail keeps a Fishing skill for each
   expansion, and the window shows the current one's. Forever has a single skill whose
   cap is the tier trained so far (75 at first), in a range that ends at 300. So the
@@ -116,7 +119,8 @@ These hold across every feature. A change that breaks one needs a reason written
 - **Only display text is localized.** Nothing written to SavedVariables depends on the
   text language.
 - **Decisions are judged lazily.** A session boundary is evaluated at the next cast, not
-  by a running timer or a zone event. The session pause is the one deliberate timer.
+  by a running timer or a zone event. The session pause is the one timer a decision
+  waits for. The only other timer repaints a lure's minutes while the window is open.
 - **Binding code is isolated.** Everything that touches secure bindings lives in
   `Casting.lua`, away from the data logic, to contain taint.
 - **One codebase for every supported game.** A difference between Retail and Forever is
@@ -134,8 +138,10 @@ click-the-water style), a **keybind**, **both**, or **off** (the default). `cast
 
 Casting is a protected action, so it is always driven by a real hardware event through
 the secure binding system, casting Fishing by name: the player's own key, or a brief
-right-button override armed by the second of two quick right-clicks. There is
-deliberately no frame over the world, because that breaks hover and mouselook. The
+right-button override armed by the second of two quick right-clicks. Only clicks on the
+world count: a right-click on a bag, a unit frame or any other window is not half of a
+double-click. There is deliberately no frame over the world, because that breaks hover
+and mouselook. The
 mechanics, and the approaches that don't work, are in
 [Casting mechanics](#casting-mechanics).
 
@@ -235,8 +241,8 @@ Decisions:
 - Lifetime shows no prices, because lifetime price data goes stale.
 - A gray hidden by `includeJunk` is excluded from the total too, so the number matches
   the visible list.
-- Without Auctionator the checkbox is inert rather than grayed out, and its tooltip
-  states the requirement. [Options panel](#options-panel) explains why.
+- Without Auctionator the checkbox is grayed out, and its tooltip states the
+  requirement. [Options panel](#options-panel) says how.
 
 ### Sessions
 
@@ -348,7 +354,8 @@ white. This is a second, independent path through the same alert:
 
 In the options, the threshold dropdown is nested under **Alert on rare catches** and the
 gold slider under **Alert on high-value catches**. Both are real dependencies. The
-high-value checkbox itself stays top-level, like the price overlay's.
+high-value checkbox itself stays top-level, like the price overlay's, and like it is
+grayed out without Auctionator.
 
 ### Anglin' Score and catch ranks
 
@@ -414,8 +421,9 @@ Decisions:
 
 The window shows the logged-in character's Fishing skill on a second line of the
 location box: the skill's name, the rank, the bonus from lures and gear, and the cap, in
-the form the game's own windows use (`Midnight Fishing 285 (+8) / 300`). `fishingSkill`
-picks when: **Until maxed** (the default), **Always** or **Disabled**.
+the form the game's own windows use (`Midnight Fishing 285 (+8) / 300`). A lure on the
+fishing pole follows on the same line, with the minutes it has left (`Lure 8m`).
+`fishingSkill` picks when: **Until maxed** (the default), **Always** or **Disabled**.
 
 Decisions:
 
@@ -433,12 +441,11 @@ Decisions:
   waters use another (see [Considered and deferred](#considered-and-deferred)).
 - **Only a bonus is drawn,** in the game's green. A modifier of zero or below shows
   nothing.
-- **Until maxed is the default.** The two halves of the line age differently: at the end
-  of the range the rank has nothing more to say, while the bonus still matters to a
-  player who fishes with lures. So a maxed player's window looks as it does without the
-  feature, a leveling player gets the line without opening the options, and a lure user
-  picks **Always**. What "maxed" means differs between the games; see
-  [Game versions](#game-versions).
+- **Until maxed is the default.** At the end of the range the rank has nothing more to
+  say. So a maxed player's window looks as it does without the feature, and a leveling
+  player gets the line without opening the options. A lure brings the line back (see
+  below), and **Always** is for a player who wants the gear bonus in view. What "maxed"
+  means differs between the games; see [Game versions](#game-versions).
 - **Reaching the top doesn't take the line away.** A session in which the skill rose
   keeps the line to its end, so the last point is seen landing. The next session starts
   without it.
@@ -455,6 +462,60 @@ Decisions:
   nothing is added to the session.
 - **The compact strip doesn't show it.** The strip holds the session's results.
 
+The lure is part of this line, and what makes it worth having: Retail's own windows
+show a lure's time nowhere, and Forever's only among the buffs.
+
+- **It follows the skill text,** because it explains the bonus beside it. So it sits in
+  the same place in both views, and the session's gain keeps the right edge.
+- **Whole minutes, rounded down.** The tag never promises more time than is left. Its
+  last minute reads `Lure <1m`, in amber.
+- **The minutes count down while the window is open.** A paint that shows a lure asks
+  for one more paint, for the moment the text is due to change. Nothing runs while the
+  window is closed.
+- **Two messages, because they are two things.** That a lure ran out is an event: one
+  chat line the moment it happens, whether or not the session is paused. The pause is
+  about the stats, and a lure doesn't pause. That there is no lure is a state: a red
+  `No lure` on the line, and one chat line at a cast that starts a session or resumes
+  one after a pause, which is when it can be acted on. A player who was away when the
+  lure ended gets that second line at the first cast back, for the price of one cast.
+- **One line per cast.** A cast that itself notices the lure ran out says that, and not
+  the reminder as well.
+- **Taking a lure off is not announced.** One that goes before its time was the
+  player's own doing. Only the tag changes, and the reminder follows when fishing next
+  resumes.
+- **A lure already gone at login is old news.** Only a lure seen on the pole since the
+  login or `/reload` can be said to have run out. The reminder at the next cast covers
+  the rest.
+- **Who is told there is none** is `lureReminders`. A permanent `No lure` and a line at
+  every outing are right for a player who relies on lures, and noise for one who never
+  uses them. So the default, **When I use lures**, follows the player's own habit: it
+  applies when this session had a lure, or the last one did. **Always** applies
+  whatever the history, and **Disabled** leaves only the countdown.
+- **The habit is one session deep.** A session that ends leaves one fact on the
+  character: whether it had a lure. That buys the next session the tag and one reminder
+  as it starts. The reminder after a pause needs a lure in the session itself. So a
+  player who tried a lure once hears of it once more, and a session without a lure ends
+  the habit. Most players never open the options, and this serves the ones who rely on
+  lures without asking them to.
+- **The reminders have a sound of their own** (`lureSound`, default on). Fishing is
+  played eyes-elsewhere, and a chat line doesn't reach that player. It is not the
+  rare-catch fanfare, which would send players looking for a rare that isn't there.
+  Default on is safe for the reason the tag is: only a player the reminders apply to
+  can ever hear it.
+- **The line shows whenever it has a lure tag to carry,** whatever the rank, and a
+  session that had a lure keeps the line to its end, so the lure running out doesn't
+  take the line with it.
+- **With no pole in its slot, nothing is said about a lure.** It stays on the pole while
+  that sits in the bags, and comes back with it.
+- **It is remembered with the session,** as the time it is due to end, so a `/reload`
+  changes nothing. A lure seen before the first cast is shown and not remembered: a
+  session starts with a cast.
+- **Both controls are nested under Show fishing skill,** and the sound grays out with
+  the reminders too. The lure is part of the skill line, and **Disabled** there turns
+  all of it off.
+- **Only the lure is read.** A ward or another fishing buff is not an enchant on the
+  pole.
+
 ## Architecture
 
 The Lua files share one private table through the `local addonName, ns = ...` vararg and
@@ -466,13 +527,13 @@ load in this order:
 | `Locales/enUS.lua` | The base locale. It defines every string key, in English. Translations load right after it. |
 | `Core.lua` | The data layer: saved data, fishing detection, the loot reader and auto-loot, zone resolution, the catch store, session rules, the Warband rollup and the pricing seams. |
 | `Score.lua` | The data layer's Anglin' Score reader: the table of scoring fish, the Fishing Journal text parser, the watch on fish just caught, and the score seams. |
-| `Skill.lua` | The data layer's Fishing skill reader: the skill's rank, bonus and cap, the points a session gained, and the skill seams. |
+| `Skill.lua` | The data layer's Fishing skill reader: the skill's rank, bonus and cap, the points a session gained, the lure on the pole, and the skill seams. |
 | `Casting.lua` | The cast triggers. |
 | `UI.lua` | Presentation: the stats window, the compact strip, the addon-compartment handlers, the minimap button and a small theme engine. |
 | `Settings.lua` | Setting defaults and sanitizing, the options panel, the slash commands. |
 
 `Bindings.xml` declares the Cast Fishing key binding and is loaded by the client on its
-own. `tests/` holds a headless suite that loads the real data-layer files against stubs
+own. `tests/` holds a headless suite that loads every file but `UI.lua` against stubs
 (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 At start-up, Core's `ADDON_LOADED` handler initializes the saved data and then calls
@@ -496,16 +557,17 @@ function in `Core.lua`.
 | `ns.PricingActive()`, `ns.GetItemPrice(id)`, `ns.GetSessionValue()`, `ns.GetSessionValueRate()` | The price overlay's data, in copper, or nil when unavailable. |
 | `ns.MoneyParts(copper)` | A copper amount as the gold, silver and copper to show, zero denominations left out. |
 | `ns.HasFishScore(id)`, `ns.GetFishScore(id, withGain)`, `ns.GetScoreTotal()`, `ns.ScoreTooltipLines(id)` | A fish's Anglin' Score, catch rank and session gain, the Warband total with its goal, and a row's tooltip lines. Nothing for a fish without a score, or with the setting off. |
-| `ns.GetSkillLine(withGain)`, `ns.SkillLineText(sk)` | The logged-in character's Fishing skill with the session's gain, and the line's text. Nothing when the setting hides the line or there is no skill to read. |
+| `ns.GetSkillLine(withGain)`, `ns.SkillLineText(sk)`, `ns.SkillLureText(sk)` | The logged-in character's Fishing skill with the session's gain and the lure on the pole, the line's text, and the lure tag with its tone. Nothing when the setting hides the line or there is no skill to read. |
 
 The write path feeds the same store: `ns.RecordCast()` (which also judges the session
-boundary), `ns.RecordCatch(...)` and `ns.ResetSession()`.
+boundary, and says whether the cast began a session or resumed one after a pause),
+`ns.RecordCatch(...)` and `ns.ResetSession()`.
 
 The data layer tells the UI that something happened through four notifiers.
 `RegisterRefresh` repaints what is already shown. `RegisterFishingStart` may show a
 surface and `RegisterSessionPause` may hide one, which a repaint can't do.
-`RegisterCatchAlert` delivers the alert payload for one loot window, or for a rank-up
-noticed after it.
+`RegisterCatchAlert` delivers the alert payload for one loot window, for a rank-up
+noticed after it, or for a lure notice, which asks for its own sound.
 
 Contracts worth knowing:
 
@@ -515,7 +577,8 @@ Contracts worth knowing:
   shared sum and one shared sort, so the two lists and every total can't drift apart.
 - `PricingActive` is the single gate the UI checks for the overlay. `GetItemPrice`
   depends only on Auctionator being present, which is what lets a value alert price a
-  catch while the overlay is hidden.
+  catch while the overlay is hidden. The options panel asks `ns.HasAuctionator()`, that
+  presence alone, to gray out the controls that need it.
 - Catch rows carry no score fields. The window asks the score seams per row, as it does
   for prices, and the wording of everything it then shows (the row label, the tooltip
   lines, the rank-up chat line) is composed in `Score.lua`, where the suite can check it.
@@ -523,8 +586,9 @@ Contracts worth knowing:
   show and words it, and the window only places it.
 - Which game is running is decided once, in `Core.lua`, and never leaves that file. The
   other files read what the game has: `ns.HAS_ANGLIN_SCORE`, `ns.PRICE_DETAIL` for how
-  fine a price is shown, and `ns.FISHING_SKILL_LINE` with `ns.FISHING_SKILL_TOP` for
-  which skill line is Fishing and where it ends.
+  fine a price is shown, `ns.FISHING_SKILL_LINE` with `ns.FISHING_SKILL_TOP` for which
+  skill line is Fishing and where it ends, and `ns.FISHING_POLE_SLOT` with
+  `ns.FISHING_POLE_IS_WEAPON` for where the pole is equipped.
 
 ### Rendering
 
@@ -547,12 +611,18 @@ pages and the native **Defaults** button resets every setting. It is registered 
 the end of `ns.InitSettings`, so the settings table it is bound to is never replaced
 afterward.
 
-The Settings API has one way to disable a control: make it the child of another, which
-also indents it. So a gray-out is used only for a real dependency between two settings.
-A control whose prerequisite isn't a setting stays top-level and simply does nothing
-when it can't apply, with the requirement in its tooltip. That is why the two controls
-that need Auctionator (**Show Auctionator prices**, **Alert on high-value catches**) are
-never grayed out: another addon's presence isn't a setting to nest under.
+A control is grayed out by a predicate, and the Settings API has two ways to give it
+one. Making it the child of another control also indents it under that control. That
+suits a dependency between two settings, where the nesting shows what the control
+depends on. A predicate of the control's own grays it out where it stands. That is how
+the two controls that need Auctionator (**Show Auctionator prices**, **Alert on
+high-value catches**) are grayed out without it: another addon's presence isn't a
+setting to nest under. Their tooltips state the requirement, and a tooltip still shows
+on a grayed-out control. Such a predicate is evaluated when the panel sets the row up,
+which is enough for a fact that doesn't change while the panel is open. A nested row is
+also looked at again when its parent's setting changes. One that depends on a second
+setting asks for that with `AddEvaluateStateCVar`, by that setting's variable: the
+lure sound follows the lure reminders that way.
 
 ### Localization
 
@@ -604,8 +674,8 @@ that a translation is one more file plus one TOC line, with no code changes;
   instead of throwing inside a render. The suite is what keeps typos out: every key the
   code reads must be defined, and every defined key must be read.
 - **No dynamic lookups.** Code reads the table only as `L.KEY`, never `L[expr]`, so the
-  key check can be a plain scan of the source. That scan is also what covers `UI.lua`
-  and `Casting.lua`, which the headless suite can't load.
+  key check can be a plain scan of the source. That scan is also what covers `UI.lua`,
+  which the headless suite can't load.
 - The TOC's own text localizes separately, through `## Title-xxXX` and `## Notes-xxXX`.
 
 ## Saved data
@@ -618,6 +688,7 @@ FishTipsDB = {
   chars = {
     ["Name-NormalizedRealm"] = {        -- in Forever "First Surname", or "First" alone
       guid = <the player's GUID>,       -- Forever only, on a first-name-only entry
+      usedLure = true,                  -- the last finished session had a lure on
       lifetime = {
         casts = <n>,                    -- cast counter lives at the bucket root only
         zones = {
@@ -636,7 +707,8 @@ FishTipsDB = {
       },
       session = { ... },              -- disposable live-session snapshot (see below):
                                       -- casts/zones like lifetime, plus activeTime,
-                                      -- lastCastEpoch, lastCastZone, scoreGain, skillGain
+                                      -- lastCastEpoch, lastCastZone, scoreGain, skillGain,
+                                      -- lureEnd, lureGone
     },
   },
 }
@@ -657,15 +729,20 @@ FishTipsDB = {
   player's own GUID. At a login where the full name is known, a first-name entry with
   the same GUID is renamed to the full name, unless a full-name entry already exists.
   Two entries are never summed into one.
+- **`usedLure`** is written when a session ends: set if it had a lure on, cleared if it
+  had none. It is what the lure reminders' default goes by (see
+  [Fishing skill](#fishing-skill)), and the one thing a session leaves behind.
 - **`name`, `quality` and `link`** are stored with the first record of an item and
   backfilled if an earlier record lacked them, so display never has to re-scan. A name
   still missing at render time is parsed from the stored link.
 - **`session`** is the same table the live session uses in memory, linked into the DB by
   reference, so it serializes at logout or reload with no save step. It has `casts` and
-  `zones` like `lifetime`, plus `activeTime` (counted seconds), `lastCastEpoch` (the
-  only timestamp that crosses a reload), `lastCastZone`, `scoreGain` (how many
-  Anglin' Score points each fish gained this session, by item ID) and `skillGain` (how
-  many Fishing skill points the session gained). It is disposable: restore
+  `zones` like `lifetime`, plus `activeTime` (counted seconds), `lastCastEpoch` (a
+  wall-clock stamp, so it crosses a reload), `lastCastZone`, `scoreGain` (how many
+  Anglin' Score points each fish gained this session, by item ID), `skillGain` (how
+  many Fishing skill points the session gained), `lureEnd` (the wall-clock second the
+  lure seen on the pole is due to run out) and `lureGone` (set once the session's lure
+  is gone and none has been put on since). It is disposable: restore
   sanitizes the shape and discards anything malformed, and a future shape change may
   simply drop old snapshots. Only the current character's snapshot is loaded, so the
   Warband session view sees exactly one live session. It is restored the first time the
@@ -724,11 +801,21 @@ That resolves the spell the same way a `/cast Fishing` macro does.
 
 - **Keybind.** The player's "Cast Fishing" key is override-bound to cast by name, and
   re-applied out of combat.
-- **Double-right-click.** The `GLOBAL_MOUSE_DOWN` event times two quick right-button
-  presses. The second arms a one-shot `BUTTON2` override, so that click's release casts.
+- **Double-right-click.** The `GLOBAL_REGION_MOUSE_DOWN` event times two quick
+  right-button presses on the world. The second arms a one-shot `BUTTON2` override, so
+  that click's release casts.
   The override is cleared as soon as it has done its job: when the fishing channel
   starts, when combat starts, or by a short timer as a backstop for a cast that never
   starts a channel.
+- **The event says where a press landed.** It carries the UI region under the pointer
+  and the button, and no region for a press on the world. A unit and its nameplate
+  count as the world. It fires for every press, at the same moment as
+  `GLOBAL_MOUSE_DOWN`, which carries the button alone. Blizzard's generated
+  documentation marks the region as never nil; the client and Blizzard's own handler
+  say otherwise.
+- **A press with a region is ignored whole.** It neither arms nor counts as half of a
+  pair. The region is only tested for being there, never indexed or called: it can be
+  any frame, one an addon may not touch included.
 - The two paths use separate override owners, so clearing the one-shot never disturbs
   the keybind.
 - Every binding change happens out of combat: at login, on a mode change, at combat
@@ -805,6 +892,37 @@ exist. Both games have the call.
 - **The read at a cast comes before the cast is recorded.** A session can end at that
   moment, and a point from its last catch belongs to it.
 
+### Lures
+
+A fishing lure is a temporary enchant on the fishing pole, in both games.
+`C_PaperDollInfo.GetTemporaryEnchantmentInfo(slot)` answers for an inventory slot: the
+enchant's `remainingTimeMs` and `hasExpirationTime` among others, or nothing at all when
+the item there has no temporary enchant.
+
+- **The slot is the pole's.** Retail equips a fishing rod in the fishing tool slot, 28.
+  It has no named constant: the number is the one Blizzard's own profession window
+  uses. Forever's pole goes in the main hand, 16.
+- **Forever's main hand needs a second look.** Another weapon there can carry a
+  temporary enchant of its own. `C_Item.GetItemInfoInstant` gives the equipped item's
+  class and subclass, and only a weapon (2) of the fishing-pole kind (20) is asked
+  about.
+- **`C_Item.GetWeaponEnchantInfo` can't be used.** It covers the main hand, the off
+  hand and the ranged slot, so it doesn't reach Retail's rod.
+- **`SKILL_LINES_CHANGED` is the lure's event.** A lure going on or running out moves
+  the skill's bonus, and that event fires for it in both games.
+  `WEAPON_ENCHANT_CHANGED` fires for Forever's main hand and never for Retail's rod, so
+  it is not listened to.
+- **A lure stays on a pole that is put away.** Swapping the pole for a weapon and back
+  finds the lure still on it.
+- **A lure outlives its clock by a moment.** The game removes it two or three seconds
+  after its time reaches zero, and goes on reporting the enchant until then. So a time
+  of zero still means a lure that is on: the tag stays at its last minute, and the
+  running out is announced once the enchant is gone.
+- **Nothing is keyed on which lure it is.** Any temporary enchant on a pole counts, so
+  a new expansion's lures need no change as long as they work this way.
+- **Blizzard's buff frame reads the three weapon slots only.** That is why Forever
+  shows a lure among the buffs and Retail shows it nowhere.
+
 ### Loot events
 
 - `LOOT_READY` fires before the loot window shows. It is the earliest point an addon can
@@ -826,21 +944,23 @@ exist. Both games have the call.
 - If `LootSlot()` were ever blocked, the fallback is to turn the `autoLootDefault` CVar
   on for the fishing window and restore it afterward. That CVar has been account-wide
   since 12.1.0, so a botched restore would hit every character, which is why it stays a
-  fallback.
+  fallback. A self-reverting override would have no restore to botch; see
+  [Considered and deferred](#considered-and-deferred).
 
 ### Removed legacy globals
 
-Patch 12.1.5 removed the `Blizzard_Deprecated*` shim addons, and with them the legacy
-global item functions (`GetItemInfo`, `GetItemInfoInstant`, `GetItemIcon`,
-`GetItemCount` and some forty more) and the old currency, sound, socket and LFG
-wrappers. The legacy `GetSpellInfo` is gone on every 12.x client as well. Use the
-namespaced forms (`C_Item.*`, `C_Spell.*`, `C_CurrencyInfo.*`, `C_Sound.*`), which
-arrived between 10.2 and 11.0.
+Patch 12.1.5 removed the legacy global item functions (`GetItemInfo`,
+`GetItemInfoInstant`, `GetItemIcon`, `GetItemCount` and some forty more) and the old
+currency, sound, socket and LFG wrappers. They had lived in the `Blizzard_Deprecated*`
+shim addons, which are themselves still there for other names. The legacy
+`GetSpellInfo` is gone on every 12.x client as well. Use the namespaced forms
+(`C_Item.*`, `C_Spell.*`, `C_CurrencyInfo.*`, `C_Sound.*`), which arrived between 10.2
+and 11.0.
 
 A nil call inside the loot handler would end every window before recording or looting,
 so there is a guard: `.luacheckrc` whitelists none of the removed names, and lint
-therefore fails on any of them. Lint also covers `UI.lua` and `Casting.lua`, which the
-test suite never loads. The test stubs model a client without the legacy globals.
+therefore fails on any of them. Lint also covers `UI.lua`, which the test suite never
+loads. The test stubs model a client without the legacy globals.
 
 ### Addon compartment and minimap
 
@@ -878,8 +998,8 @@ test suite never loads. The test stubs model a client without the legacy globals
 object GUIDs. None of this touches loot, containers, CVars, zones or the cast, so the
 addon is unaffected. The only GUID it stores is the player's own, on a Forever entry
 filed under a first name alone (see [Saved data](#saved-data)). The Fishing Journal's
-texts and that GUID are read through a guard all the same: a value the client marks
-secret is treated as absent.
+texts, that GUID, what is read of the pole and the region of a mouse press go through a
+guard all the same: a value the client marks secret is treated as absent.
 
 ### Fishing Journal and the Anglin' Score
 
@@ -956,7 +1076,8 @@ to respect the player's sound mix rather than punch through a muted effects slid
   the epoch stamp crosses a reload.
 - `C_Timer.After` has no cancel handle. The session-pause timer "cancels" through a
   generation token that the next cast bumps, so a callback already in flight sees a
-  stale token and does nothing.
+  stale token and does nothing. The repaint for a lure's minutes does the same with the
+  time it is due.
 
 ## Considered and deferred
 
@@ -976,7 +1097,9 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   expansion's Fishing skill, and water from an older expansion uses that expansion's
   own (see [Skill lines](#skill-lines)). Showing the one that applies where the player
   stands needs a way to tell which that is, from the zone or from the line a catch
-  raises.
+  raises. Finding the lines is not the hard part: the indexed skill list
+  (`C_SkillInfo.GetNumSkillLines`, `GetSkillLineInfo`) holds every Fishing line the
+  character has learned, each with line 356 as its parent.
 - **A trainer reminder in Forever.** At a training cap the rank stops rising until a
   trainer raises the cap. The window shows `75 / 75` and says nothing more.
 - **The skill a water needs.** No API gives it, and the client's area data has no
@@ -987,6 +1110,10 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   a one-click gear swap, and enhanced sound while fishing. In Forever a pole has to be
   equipped and lures raise skill, so a gear swap and a lure prompt would earn the most
   there, and the double-click could arm only with a pole equipped.
+- **Other fishing buffs.** Only the lure on the pole is read. A ward or a chum buff
+  would need its own way of being recognized.
+- **A double-click that ignores units.** A press on a unit or its nameplate reports as a
+  press on the world, so a double right-click there still arms.
 - **A high-value alert scale for Forever.** The threshold runs from 10 to 1000 gold, a
   range few fish there reach. The session summary's whole-gold figure is in the same
   position.
@@ -1023,5 +1150,3 @@ Ideas that were researched or scaffolded and not built. None is a promise.
   client's own loot-all and could replace the reverse `LootSlot()` loop.
   `C_CVar.SetTempCVar` gives self-reverting CVar overrides, for CVars that aren't
   secure; `autoLootDefault` is not, so it would make the auto-loot fallback safe.
-  `GLOBAL_REGION_MOUSE_DOWN` fires with the region clicked and could let the
-  double-click ignore right-clicks that land on UI frames.

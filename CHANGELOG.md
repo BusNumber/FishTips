@@ -5,6 +5,19 @@ All notable changes to Fish & Tips are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - UNRELEASED
+
+### Added
+
+- **Lure timer and reminders.** The fishing skill line now shows how many minutes your
+  lure has left, with reminders when it runs out, or when you start or resume fishing
+  without one.
+
+### Fixed
+
+- Fixed an issue where double-right-clicking on game UI elements would trigger fishing.
+- The options that require Auctionator are now grayed out when it isn't installed.
+
 ## [1.8.0] - 2026-12-01
 
 ### Added
@@ -185,6 +198,7 @@ Initial public release. For **Midnight, patch 12.0.7** (retail).
 - **Movable stats window** with a Session/Lifetime toggle and a character/Warband scope selector,
   and a **compact strip**.
 
+[1.9.0]: https://github.com/BusNumber/FishTips/releases/tag/v1.9.0
 [1.8.0]: https://github.com/BusNumber/FishTips/releases/tag/v1.8.0
 [1.7.1]: https://github.com/BusNumber/FishTips/releases/tag/v1.7.1
 [1.7.0]: https://github.com/BusNumber/FishTips/releases/tag/v1.7.0

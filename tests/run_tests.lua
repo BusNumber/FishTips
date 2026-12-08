@@ -1,7 +1,9 @@
--- tests/run_tests.lua -- LuaJIT test harness for the data layer (Core.lua + Settings.lua).
+-- tests/run_tests.lua -- LuaJIT test harness for everything but the window: the data
+-- layer, Settings.lua and Casting.lua.
 -- Runs the REAL addon files against the stubbed WoW API in tests/wow_stubs.lua and
 -- asserts the design invariants (DESIGN.md). Anything these stubs can't model
--- (rendering, secure bindings, taint) belongs on the in-game checklist instead.
+-- (rendering, whether a binding really casts, taint) belongs on the in-game checklist
+-- instead.
 --
 --   luajit tests/run_tests.lua
 --
@@ -57,8 +59,8 @@ end
 -- ---------------------------------------------------------------------------
 -- The load list is read from the TOC itself, so the suite boots the files -- in the
 -- order -- the game client would (a translation added to the TOC is loaded here too).
--- UI.lua and Casting.lua are in-game-only (frames, secure bindings) and are skipped.
-local IN_GAME_ONLY = { ["UI.lua"] = true, ["Casting.lua"] = true }
+-- UI.lua is in-game-only (frames and rendering) and is skipped.
+local IN_GAME_ONLY = { ["UI.lua"] = true }
 local ADDON_FILES = {}
 for _, file in ipairs(localeTools.tocFiles(root)) do
   if not IN_GAME_ONLY[file] then ADDON_FILES[#ADDON_FILES + 1] = file end
@@ -1492,7 +1494,10 @@ test("english_slash_output_exact", function()
   expect("alerts rank", "alerts rank: on | off  (currently off)")
   expect("alerts rank on", "rank-up sound on.")
   expect("alerts rank", "alerts rank: on | off  (currently on)")
-  expect("alerts", "alerts: on | off | rare | epic | value ... | rank ...  (currently off, epic; value on, 250g; rank sound on)")
+  expect("alerts lure", "alerts lure: on | off  (currently on)")
+  expect("alerts lure off", "lure sound off.")
+  expect("alerts lure", "alerts lure: on | off  (currently off)")
+  expect("alerts", "alerts: on | off | rare | epic | value ... | rank ... | lure ...  (currently off, epic; value on, 250g; rank sound on; lure sound off)")
   expect("score off", "Anglin' Score off.")
   expect("score", "score: on | off  (currently off)")
   expect("junk off", "junk items off.")
@@ -1505,14 +1510,19 @@ test("english_slash_output_exact", function()
   expect("skill always", "fishing skill: always.")
   expect("skill", "skill: untilmaxed | always | off  (currently always)")
   expect("skill on", "skill: untilmaxed | always | off  (currently always)")
+  expect("lure", "lure: auto | always | off  (currently auto)")
+  expect("lure always", "lure reminders: always.")
+  expect("lure", "lure: auto | always | off  (currently always)")
+  expect("lure on", "lure: auto | always | off  (currently always)")
   expect("auc off", "auctionator prices off.")
   expect("auc", "auc: on | off  (currently off)")
   expect("theme classic", "theme set to classic.")
   expect("theme", "theme: classic | modern | blend")
   expect("bogus", "commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  "
     .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
-    .. "alerts value on|off|<gold>  |  alerts rank on|off  |  score on|off  |  junk on|off  |  "
-    .. "junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  auc on|off  |  demo on|off")
+    .. "alerts value on|off|<gold>  |  alerts lure on|off  |  alerts rank on|off  |  score on|off  |  "
+    .. "junk on|off  |  junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  "
+    .. "lure auto|always|off  |  auc on|off  |  demo on|off")
 end)
 
 test("options_panel_registers_cleanly", function()
@@ -1520,7 +1530,7 @@ test("options_panel_registers_cleanly", function()
   local panel = S.panel
   assertTrue(panel.registered, "the category was registered")
   assertEq(panel.categoryName, "Fish & Tips", "the brand names the category")
-  assertEq(#panel.controls, 21, "every option is registered")
+  assertEq(#panel.controls, 23, "every option is registered")
   for _, c in ipairs(panel.controls) do
     assertTrue(type(c.name) == "string" and c.name ~= "", c.key .. " has a label")
     assertTrue(type(c.tooltip) == "string" and c.tooltip ~= "", c.key .. " has a tooltip")
@@ -1546,6 +1556,7 @@ test("options_panel_registers_cleanly", function()
     castDelay = "castMode", alertQuality = "catchAlerts", alertValueGold = "valueAlerts",
     sessionIdleMinutes = "sessionEnd", sessionGraceMinutes = "sessionPause",
     autoHide = "sessionPause", sortJunkLast = "includeJunk", rankSound = "anglinScore",
+    lureReminders = "fishingSkill", lureSound = "fishingSkill",
   }
   for _, c in ipairs(panel.controls) do
     assertEq(c.parent and c.parent.key or nil, nesting[c.key], c.key .. " nesting")
@@ -1875,6 +1886,8 @@ test("locale_translation_reaches_every_displayed_string", function()
   reply("junksort off", "off")
   reply("icons off", "off")
   reply("skill always", "always")
+  reply("lure always", "always")
+  reply("alerts lure off", "off")
   reply("auc off", "off")
   reply("theme classic", "classic")
 
@@ -1939,6 +1952,42 @@ test("locale_translation_reaches_every_displayed_string", function()
   S4.skillLines[ns4.FISHING_SKILL_LINE].modifier = 8
   assertNoEnglish(ns4.SkillLineText(ns4.GetSkillLine()), "the skill line with a bonus", "Angeln")
 
+  -- ---- the lure tag beside it, in its three states, and the two lines about a lure
+  local lureSaid = {}
+  ns4.RegisterCatchAlert(function(items)
+    if items.sound == "lure" then lureSaid[#lureSaid + 1] = items[1].line end
+  end)
+  local function tag() return (ns4.SkillLureText(ns4.GetSkillLine())) end
+  S4.inventory[28] = 244711
+  S4.setLure(28, 500)
+  assertEq(tag(), P.SKILL_LURE:format(8))
+  assertNoEnglish(tag(), "the lure tag")
+  S4.setLure(28, 30)
+  cast(S4)
+  assertEq(tag(), P.SKILL_LURE_SOON)
+  assertNoEnglish(tag(), "the lure tag in its last minute")
+  S4.advance(31)
+  assertEq(tag(), P.SKILL_NO_LURE)
+  assertNoEnglish(tag(), "the tag once the lure is gone")
+  assertEq(lureSaid[1], P.CHAT_LURE_OUT)
+  assertNoEnglish(lureSaid[1], "the lure ran-out line")
+  S4.advance(6 * 60)
+  cast(S4)  -- fishing resumes after a pause, still without a lure
+  assertEq(lureSaid[2], P.CHAT_NO_LURE)
+  assertNoEnglish(lureSaid[2], "the no-lure reminder")
+
+  -- ---- Casting.lua: the Key Bindings label, and the line for a binding combat held
+  assertEq(_G.BINDING_NAME_FISHTIPSCAST, P.KEYBIND_CAST)
+  assertNoEnglish(_G.BINDING_NAME_FISHTIPSCAST, "the binding's label")
+  ns4.GetSettings().castMode = "doubleclick"
+  S4.fire("GLOBAL_REGION_MOUSE_DOWN", nil, "RightButton")
+  S4.advance(0.2)
+  S4.fire("GLOBAL_REGION_MOUSE_DOWN", nil, "RightButton")
+  S4.inCombat = true
+  S4.fire("PLAYER_REGEN_DISABLED")
+  assertEq(S4.printed[#S4.printed], PREFIX .. P.CHAT_CAST_STUCK_IN_COMBAT)
+  assertNoEnglish(S4.printed[#S4.printed], "the stuck-binding line")
+
   -- ---- the one string only WoW: Forever shows: its name for the all-characters scope
   local ns5 = loadAddon({ locale = hook, setup = function(st)
     st.forever()
@@ -1948,10 +1997,10 @@ test("locale_translation_reaches_every_displayed_string", function()
   assertNoEnglish(P.SCOPE_ACCOUNT, "the Account scope")
 
   -- ---- and together they read every key these files use: a key they never read is a
-  -- string this test cannot vouch for. (UI.lua and Casting.lua can't load here; their
-  -- keys are covered by locale_keys_defined_and_used only.)
+  -- string this test cannot vouch for. (UI.lua can't load here; its keys are covered by
+  -- locale_keys_defined_and_used only.)
   local scan = localeTools.scanKeys(root)
-  for _, file in ipairs({ "Locale.lua", "Core.lua", "Score.lua", "Skill.lua", "Settings.lua" }) do
+  for _, file in ipairs({ "Locale.lua", "Core.lua", "Score.lua", "Skill.lua", "Casting.lua", "Settings.lua" }) do
     for _, key in ipairs(sortedKeys(scan.byFile[file])) do
       assertTrue(used[key], file .. " reads L." .. key .. ", which this test never displays: extend it")
     end
@@ -2129,7 +2178,7 @@ local DEFAULT_SETTINGS = {
   anglinScore = true, rankSound = false,
   sessionEnd = "idle", sessionIdleMinutes = 30, sessionPause = true, sessionGraceMinutes = 5,
   autoHide = true, includeJunk = true, sortJunkLast = true, listIcons = true,
-  fishingSkill = "untilmaxed",
+  fishingSkill = "untilmaxed", lureReminders = "auto", lureSound = true,
   auctionatorPrices = true, priceDetail = "gold", autoOpen = "full", demo = false,
   uiShown = false, uiCollapsed = false,
 }
@@ -2480,7 +2529,7 @@ end)
 
 test("scores_load_lazily_at_the_first_cast", function()
   local ns, S = loadAddon({})
-  assertEq(#S.frames, 3, "Core's frame, the score reader's and the skill reader's")
+  assertEq(#S.frames, 6, "Core's frame, the score reader's, the skill reader's, and Casting's three")
   assertSame(scoreFrame(S).events, {}, "nothing is listened to before it is needed")
   assertEq(#S.spellRequests, 0, "and the client is asked for nothing")
   setFish(ns, S, LYNXFISH, "81.2", 3)
@@ -3007,6 +3056,15 @@ test("retail_scoredebug_reads_the_journal_whatever_the_setting", function()
   end
 end)
 
+test("retail_scoredebug_prints_the_achievement_criterion", function()
+  local _, S = loadAddon({})
+  _G.SlashCmdList["FISHTIPS"]("scoredebug")
+  assertTrue(S.printed[#S.printed]:find("achievement 507/2500", 1, true), "the criterion's count and its goal")
+  local _, S2 = loadAddon({ setup = function(st) st.criterion = nil end })
+  _G.SlashCmdList["FISHTIPS"]("scoredebug")
+  assertTrue(S2.printed[#S2.printed]:find("achievement ?", 1, true), "a call that fails prints a question mark")
+end)
+
 test("retail_entering_the_world_repaints_once", function()
   local ns, S = loadAddon({})
   local key = ns.CharKey()
@@ -3355,9 +3413,10 @@ test("forever_slash_offers_no_score_commands", function()
   local function expect(msg, want) assertEq(slash(S, msg), PREFIX .. want, "/ft " .. msg) end
   local USAGE = "commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  "
     .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
-    .. "alerts value on|off|<gold>  |  junk on|off  |  "
-    .. "junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  auc on|off  |  demo on|off"
-  local ALERTS = "alerts: on | off | rare | epic | value ...  (currently on, rare; value off, 100g)"
+    .. "alerts value on|off|<gold>  |  alerts lure on|off  |  junk on|off  |  "
+    .. "junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  lure auto|always|off  |  "
+    .. "auc on|off  |  demo on|off"
+  local ALERTS = "alerts: on | off | rare | epic | value ... | lure ...  (currently on, rare; value off, 100g; lure sound on)"
   expect("bogus", USAGE)
   -- The score words are not commands there: each gets the usage line, which lists neither.
   expect("score", USAGE)
@@ -3373,13 +3432,15 @@ test("forever_slash_offers_no_score_commands", function()
   expect("alerts value on", "value alerts on.")
   expect("autoloot off", "auto-loot off.")
   expect("junk off", "junk items off.")
+  expect("lure always", "lure reminders: always.")
+  expect("alerts lure off", "lure sound off.")
 end)
 
 test("forever_options_panel_has_no_score_controls", function()
   local ns, S = loadForever({ setup = function(st) st.installSettingsPanel() end })
   local panel = S.panel
   assertTrue(panel.registered, "the category was registered")
-  assertEq(#panel.controls, 19, "every option but the two score ones")
+  assertEq(#panel.controls, 21, "every option but the two score ones")
   assertEq(panel.byKey.anglinScore, nil)
   assertEq(panel.byKey.rankSound, nil)
   assertEq(panel.byKey.fishingSkill.kind, "dropdown", "the skill line is offered in both games")
@@ -3392,6 +3453,7 @@ test("forever_options_panel_has_no_score_controls", function()
     castDelay = "castMode", alertQuality = "catchAlerts", alertValueGold = "valueAlerts",
     sessionIdleMinutes = "sessionEnd", sessionGraceMinutes = "sessionPause",
     autoHide = "sessionPause", sortJunkLast = "includeJunk",
+    lureReminders = "fishingSkill", lureSound = "fishingSkill",
   }
   for _, c in ipairs(panel.controls) do
     assertEq(c.parent and c.parent.key or nil, nesting[c.key], c.key .. " nesting")
@@ -3676,7 +3738,7 @@ test("skill_loads_lazily", function()
   assertEq(#S2.skillRequests, 1)
 end)
 
-test("no_skill_line_without_the_skill_or_the_api", function()
+test("no_skill_line_for_a_skill_that_cant_be_read", function()
   local SECRET = {}
   local function secret() _G.issecretvalue = function(v) return v == SECRET end end
   -- What the window gets, after a cast and an event, for a line the client reports as
@@ -3707,9 +3769,7 @@ test("no_skill_line_without_the_skill_or_the_api", function()
     _G.C_SkillInfo = { GetSkillLineInfoByID = function() return SECRET end }
   end), nil, "a secret answer")
   local line = { name = "Midnight Fishing", rank = 5, modifier = 0, maxRank = 300 }
-  assertEq(shown(line, function() _G.C_SkillInfo = nil end), nil, "a client without the skill API")
-  assertEq(shown(line, function() _G.C_SkillInfo = {} end), nil, "or without the call")
-  assertSame(shown(line), { name = "Midnight Fishing", rank = 5, cap = 300 }, "the same line, readable")
+  assertSame(shown(line), { name = "Midnight Fishing", rank = 5, cap = 300 }, "a readable line, for contrast")
 end)
 
 test("skill_first_read_is_a_baseline", function()
@@ -3999,7 +4059,7 @@ test("demo_has_a_skill_line_of_its_own", function()
   local ns, S = loadSkilled(120, 0)
   ns.SetDemo(true)
   assertSame(ns.GetSkillLine(true),
-    { name = "Midnight Fishing", rank = 285, bonus = 8, cap = 300, gain = 3 }, "the demo line")
+    { name = "Midnight Fishing", rank = 285, bonus = 28, cap = 300, gain = 3, lure = 512 }, "the demo line")
   assertEq(ns.GetSkillLine().gain, nil)
   assertEq(#S.skillRequests, 0, "the mock asks the client nothing")
   ns.GetSettings().fishingSkill = "off"
@@ -4007,7 +4067,7 @@ test("demo_has_a_skill_line_of_its_own", function()
   local nsF = loadForever({})
   nsF.SetDemo(true)
   assertSame(nsF.GetSkillLine(true),
-    { name = "Fishing", rank = 7, bonus = 25, cap = 75, gain = 2 }, "that game's demo line")
+    { name = "Fishing", rank = 7, bonus = 25, cap = 75, gain = 2, lure = 512 }, "that game's demo line")
 end)
 
 -- ---- the same reader in WoW: Forever, whose one Fishing line is capped by training
@@ -4107,6 +4167,1274 @@ test("forever_a_skill_read_files_nothing_under_a_guess", function()
   skillUp(S, CLASSIC_FISHING, 8)
   assertEq(ns.GetSkillLine(true).gain, nil)
   assertEq(next(_G.FishTipsDB.chars), nil, "reading the skill writes nothing")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Fishing skill: the lure on the pole (Skill.lua). A lure is a temporary enchant on the
+-- item in the pole's slot. The stub's lure runs out with the stub clock, and the test
+-- fires the skill event the game sends when it goes.
+-- ---------------------------------------------------------------------------
+
+local ROD_SLOT, MAIN_HAND = 28, 16           -- where the pole is equipped: Retail, Forever
+local ROD, POLE, STAFF = 244711, 6256, 2495  -- a Retail rod; a Forever pole; some other weapon
+local LURE_OUT = "your lure ran out."
+local NO_LURE = "you're fishing without a lure."
+
+-- The lure's two lines reach the player through the catch-alert notifier, which the
+-- window's side prints (UI.lua, not loaded here). This stands in for it: every lure
+-- notice of the world just loaded is kept in S.lureNotes, with whether it was silent.
+local function watchLure(ns, S)
+  S.lureNotes = {}
+  ns.RegisterCatchAlert(function(items)
+    if items.sound ~= "lure" then return end
+    for _, it in ipairs(items) do
+      S.lureNotes[#S.lureNotes + 1] = { line = it.line, silent = items.silent }
+    end
+  end)
+end
+
+-- A Retail character at rank/300 with a rod in the fishing tool slot.
+local function loadRod(rank, opts)
+  local ns, S = loadSkilled(rank or 285, 0, opts)
+  S.inventory[ROD_SLOT] = ROD
+  watchLure(ns, S)
+  return ns, S
+end
+
+-- A Forever character at rank/cap with a fishing pole in the main hand.
+local function loadPole(rank, cap, opts)
+  local ns, S = loadForeverSkilled(rank or 7, 0, cap or 75, opts)
+  S.inventory[MAIN_HAND] = POLE
+  S.itemClass[POLE] = { 2, 20 }   -- a weapon, of the fishing-pole kind
+  S.itemClass[STAFF] = { 2, 10 }  -- a weapon, of another kind
+  watchLure(ns, S)
+  return ns, S
+end
+
+-- The lure tag the window would draw beside the skill, and its tone.
+local function lureTag(ns)
+  local sk = ns.GetSkillLine()
+  if not sk then return nil end
+  return ns.SkillLureText(sk)
+end
+
+-- How many times a lure line was said: as a notice, or printed straight to chat.
+local function said(S, text)
+  local n = 0
+  for _, l in ipairs(S.printed) do if l == PREFIX .. text then n = n + 1 end end
+  for _, note in ipairs(S.lureNotes) do if note.line == text then n = n + 1 end end
+  return n
+end
+
+-- How many times the lure was said to have run out, and how many reminders that there
+-- is none were given.
+local function lureLines(S) return said(S, LURE_OUT) end
+local function reminders(S) return said(S, NO_LURE) end
+
+test("the_lure_is_read_from_the_fishing_tool_slot", function()
+  local ns, S = loadRod()
+  assertEq(lureTag(ns), nil, "no lure, and none seen this session: nothing to say")
+  S.setLure(MAIN_HAND, 1700)  -- a weapon's own enchant is in another slot, and never asked for
+  assertEq(lureTag(ns), nil)
+  S.setLure(ROD_SLOT, 500)
+  local sk = ns.GetSkillLine()
+  assertNear(sk.lure, 500, "the seconds the lure has left")
+  assertEq(sk.noLure, nil)
+  assertEq(ns.SkillLureText(sk), "Lure 8m")
+  assertSame(S.enchantRequests, { ROD_SLOT, ROD_SLOT, ROD_SLOT }, "only the rod's slot, once per look")
+end)
+
+test("no_rod_in_the_slot_claims_nothing", function()
+  local ns, S = loadSkilled(285, 0)
+  S.setLure(ROD_SLOT, 500)
+  cast(S)
+  assertEq(lureTag(ns), nil)
+  assertEq(#S.enchantRequests, 0, "an empty slot isn't asked for its enchant")
+end)
+
+test("the_lure_tag_counts_whole_minutes_down", function()
+  local ns, S = loadRod()
+  local function tagAt(seconds)
+    S.setLure(ROD_SLOT, seconds)
+    return lureTag(ns)
+  end
+  assertEq(tagAt(600), "Lure 10m")
+  assertEq(tagAt(599), "Lure 9m", "rounded down: never more time than is left")
+  assertEq(tagAt(60), "Lure 1m")
+  assertEq(select(2, tagAt(61)), nil, "no tone while there is time")
+  local text, tone = tagAt(59.5)
+  assertEq(text, "Lure <1m", "the last minute")
+  assertEq(tone, "soon")
+end)
+
+test("the_lure_is_looked_at_lazily", function()
+  local ns, S = loadRod()
+  S.setLure(ROD_SLOT, 500)
+  assertEq(#S.enchantRequests, 0, "nothing is asked before it is needed")
+  assertEq(#S.timers, 0)
+  cast(S)
+  assertEq(#S.enchantRequests, 1, "a cast looks at the pole")
+  assertEq(#S.timers, 0, "and asks for no repaint: only a paint does")
+  skillChanged(S)
+  assertEq(#S.enchantRequests, 2, "and so does the skill event, which is also the lure's")
+  assertSame(skillFrame(S).events, { SKILL_LINES_CHANGED = true }, "no event of its own")
+  assertEq(lureTag(ns), "Lure 8m")
+end)
+
+test("with_the_skill_line_disabled_nothing_about_the_lure_happens", function()
+  local ns, S = loadRod(285, { db = { settings = { fishingSkill = "off" } } })
+  local key = ns.CharKey()
+  S.setLure(ROD_SLOT, 30)
+  cast(S)
+  skillChanged(S)
+  assertEq(ns.GetSkillLine(), nil)
+  S.advance(31)
+  skillChanged(S)
+  cast(S)
+  assertEq(#S.enchantRequests, 0, "the client is asked for nothing")
+  assertEq(#S.timers, 0, "no repaint is scheduled")
+  assertEq(lureLines(S), 0, "nothing is said")
+  local sess = _G.FishTipsDB.chars[key].session
+  assertEq(sess.lureEnd, nil, "and nothing is remembered")
+  assertEq(sess.lureGone, nil)
+end)
+
+test("turning_the_skill_line_off_stops_the_lure_too", function()
+  local ns, S = loadRod()
+  S.setLure(ROD_SLOT, 45)
+  cast(S)
+  assertEq(lureTag(ns), "Lure <1m")  -- the paint asked for a repaint at the lure's end
+  slash(S, "skill off")
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  S.advance(60)
+  assertEq(repaints, 0, "the pending repaint does nothing once the line is off")
+  assertEq(lureLines(S), 0)
+end)
+
+test("a_lure_is_remembered_only_in_a_live_session", function()
+  local ns, S = loadRod()
+  local key = ns.CharKey()
+  S.setLure(ROD_SLOT, 500)
+  assertEq(lureTag(ns), "Lure 8m", "shown before any cast")
+  assertEq(next(_G.FishTipsDB.chars), nil, "but nothing is remembered: a session starts with a cast")
+  S.setLure(ROD_SLOT, nil)
+  skillChanged(S)
+  assertEq(lureTag(ns), nil, "so taking it off leaves nothing to say")
+  S.setLure(ROD_SLOT, 500)
+  cast(S)
+  assertEq(_G.FishTipsDB.chars[key].session.lureEnd, S.epoch + 500, "the cast's session notes when the lure is due to end")
+  ns.ResetSession()
+  S.setLure(ROD_SLOT, nil)
+  assertEq(ns.GetLure(), nil, "a session that was reset has forgotten its lure")
+  assertEq(lureTag(ns), "No lure", "but that it had one is kept, and sets what the next session expects")
+end)
+
+test("a_lure_adds_only_its_own_fields_to_what_is_saved", function()
+  local function outing(lure)
+    local ns, S = loadRod()
+    if lure then S.setLure(ROD_SLOT, lure) end
+    cast(S)
+    catchFish(S, 111, 1, 1)
+    S.advance(30)
+    skillChanged(S)
+    cast(S)
+    return deepCopy(_G.FishTipsDB.chars[ns.CharKey()]), S
+  end
+  local plain = outing()
+  local on, S1 = outing(500)
+  plain.session.lureEnd = S1.epoch + 470
+  assertSame(on, plain, "a lure that is on adds the second it is due to end")
+  local out = outing(20)
+  plain.session.lureEnd, plain.session.lureGone = nil, true
+  assertSame(out, plain, "one that ran out leaves only the mark that it is gone")
+end)
+
+test("restore_drops_a_malformed_lure", function()
+  local function restored(lureEnd, lureGone)
+    loadAddon({ db = { version = 1, chars = {
+      ["Tester-TestRealm"] = { session = { zones = {}, lureEnd = lureEnd, lureGone = lureGone } },
+    } } })
+    local sess = _G.FishTipsDB.chars["Tester-TestRealm"].session
+    return sess.lureEnd, sess.lureGone
+  end
+  for _, bad in ipairs({ "x", {}, true }) do
+    assertEq(restored(bad, nil), nil, "a due time of " .. tostring(bad))
+  end
+  for _, bad in ipairs({ "x", {}, 1, false }) do
+    assertEq(select(2, restored(nil, bad)), nil, "a gone mark of " .. tostring(bad))
+  end
+  local lureEnd, lureGone = restored(1720000300, nil)
+  assertEq(lureEnd, 1720000300, "a number is kept")
+  assertEq(lureGone, nil)
+  assertEq(select(2, restored(nil, true)), true, "and so is the mark")
+end)
+
+test("a_lure_running_out_while_fishing_says_so_once_however_it_is_noticed", function()
+  -- A session with a one-minute lure, and the minute gone by.
+  local function lureJustRanOut()
+    local ns, S = loadRod()
+    S.setLure(ROD_SLOT, 60)
+    cast(S)
+    S.advance(61)
+    return ns, S
+  end
+  -- Whatever notices first, every later look stays quiet.
+  local function andOnlyOnce(ns, S, how)
+    assertEq(lureLines(S), 1, how)
+    local text, tone = lureTag(ns)
+    assertEq(text, "No lure", how)
+    assertEq(tone, "gone")
+    skillChanged(S)
+    ns.GetSkillLine()
+    S.advance(20)
+    cast(S)
+    assertEq(lureLines(S), 1, how .. ", and it is said once")
+  end
+
+  local ns, S = lureJustRanOut()
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  skillChanged(S)  -- the bonus went with the lure, and the game says a skill line changed
+  assertEq(repaints, 1, "the line is repainted")
+  andOnlyOnce(ns, S, "noticed by the event")
+
+  ns, S = lureJustRanOut()
+  ns.GetSkillLine()
+  andOnlyOnce(ns, S, "noticed by a paint of the window")
+
+  ns, S = lureJustRanOut()
+  cast(S)
+  andOnlyOnce(ns, S, "noticed by the next cast")
+end)
+
+-- The game takes two or three seconds to remove a lure whose time is up, and reports the
+-- enchant meanwhile. `timed` is whether it still reports a running time then.
+local function lingering(timed)
+  return function(st)
+    st.lureLinger = 3
+    st.lureLingerTimed = timed
+  end
+end
+
+test("a_lure_at_its_end_keeps_its_tag_until_the_game_removes_it", function()
+  for _, timed in ipairs({ true, false }) do
+    local how = timed and "its time at zero" or "no time reported"
+    local ns, S = loadRod(285, { setup = lingering(timed) })
+    S.setLure(ROD_SLOT, 60)
+    cast(S)
+    local repaints = 0
+    ns.RegisterRefresh(function()  -- the open window
+      repaints = repaints + 1
+      ns.GetSkillLine()
+    end)
+    assertEq(lureTag(ns), "Lure 1m")
+    S.advance(61)  -- the time is up; the game hasn't removed the enchant yet
+    assertEq(repaints, 1, how .. ": the repaint asked for at the lure's end")
+    local text, tone = lureTag(ns)
+    assertEq(text, "Lure <1m", how .. ": the tag stays, with no blank moment")
+    assertEq(tone, "soon")
+    assertEq(lureLines(S), 0, how .. ": and nothing is said while the lure is still on")
+    local pending = 0
+    for _, t in ipairs(S.timers) do if not t.done then pending = pending + 1 end end
+    assertEq(pending, 0, how .. ": nothing is scheduled; the game's own event ends the wait")
+    S.advance(2.5)
+    skillChanged(S)  -- the game removes it, and says a skill line changed
+    assertEq(lureTag(ns), "No lure", how)
+    assertEq(lureLines(S), 1, how .. ": said once it is really gone")
+    assertEq(repaints, 2)
+  end
+end)
+
+test("an_enchant_with_no_time_is_the_lure_only_at_the_lures_due_time", function()
+  -- Before any cast there is no session to say a lure was due: nothing is claimed.
+  local ns, S = loadRod(285, { setup = lingering(false) })
+  S.setLure(ROD_SLOT, 60)
+  S.advance(61)
+  assertEq(lureTag(ns), nil, "an enchant with no time, and no lure known to be ending")
+  -- With its time at zero the enchant speaks for itself.
+  local ns2, S2 = loadRod(285, { setup = lingering(true) })
+  S2.setLure(ROD_SLOT, 60)
+  S2.advance(61)
+  assertEq(lureTag(ns2), "Lure <1m")
+  _G.C_PaperDollInfo.GetTemporaryEnchantmentInfo = function()
+    return { enchantID = 8675, remainingTimeMs = -400, chargesRemaining = 0, hasExpirationTime = true }
+  end
+  assertEq(lureTag(ns2), "Lure <1m", "a time below zero is zero")
+end)
+
+test("forever_a_lure_at_its_end_is_said_at_once_fishing_or_not", function()
+  -- Fishing through the lure's end: the tag holds, then the line comes.
+  local ns, S = loadPole(7, 75, { setup = lingering(true) })
+  S.setLure(MAIN_HAND, 60, 263)
+  castForever(S)
+  S.advance(61)
+  assertEq(lureTag(ns), "Lure <1m")
+  S.advance(2.5)
+  skillChanged(S)
+  skillChanged(S)
+  assertEq(lureTag(ns), "No lure")
+  assertEq(lureLines(S), 1, "said while fishing")
+  assertEq(reminders(S), 0)
+
+  -- The same lure ending during a break longer than the pause grace. A first lure was
+  -- taken off by hand, a second put on, and nobody cast while it ran down.
+  ns, S = loadPole(7, 75, { setup = lingering(true) })
+  S.setLure(MAIN_HAND, 600, 263)
+  castForever(S)
+  stopChannel(S)
+  S.advance(20)
+  S.setLure(MAIN_HAND, nil)
+  skillChanged(S)
+  assertEq(lureTag(ns), "No lure", "taken off by hand")
+  assertEq(lureLines(S), 0, "which is never announced")
+  S.setLure(MAIN_HAND, 600, 263)
+  skillChanged(S)
+  assertEq(lureTag(ns), "Lure 10m")
+  S.advance(603)
+  skillChanged(S)
+  assertEq(lureTag(ns), "No lure")
+  assertEq(lureLines(S), 1, "said at once, though the session is paused: a lure doesn't pause")
+  castForever(S)
+  assertEq(reminders(S), 1, "and whoever was away is reminded at the next cast")
+  assertEq(lureLines(S), 1, "by the reminder, not by the news again")
+end)
+
+test("a_lure_that_runs_out_during_a_break_is_said_then_and_recalled_at_the_next_cast", function()
+  local ns, S = loadRod()
+  S.setLure(ROD_SLOT, 400)
+  cast(S)
+  stopChannel(S)
+  S.advance(10 * 60)  -- past the 5-minute grace: the session is paused, and the lure ended meanwhile
+  skillChanged(S)
+  assertEq(lureLines(S), 1, "said as it happens: the pause is about the stats, and a lure doesn't pause")
+  assertEq(lureTag(ns), "No lure")
+  cast(S)
+  assertEq(reminders(S), 1, "whoever was away is reminded as fishing resumes")
+  assertEq(lureLines(S), 1, "by the reminder, not by the news again")
+  S.advance(20)
+  cast(S)
+  assertEq(reminders(S), 1, "once: the cast after it resumes nothing")
+end)
+
+test("a_cast_that_notices_the_lure_ran_out_says_that_and_nothing_more", function()
+  local _, S = loadRod()
+  S.setLure(ROD_SLOT, 400)
+  cast(S)
+  stopChannel(S)
+  S.advance(10 * 60)  -- it ended during the break, and no event said so
+  cast(S)
+  assertEq(lureLines(S), 1, "the cast is what noticed")
+  assertEq(reminders(S), 0, "one line per cast, never both")
+end)
+
+test("a_break_that_ends_the_session_leaves_a_reminder_for_the_next_one", function()
+  local ns, S = loadRod()
+  local key = ns.CharKey()
+  S.setLure(ROD_SLOT, 400)
+  cast(S)
+  stopChannel(S)
+  S.advance(31 * 60)
+  cast(S)  -- the idle rule starts a new session
+  assertEq(_G.FishTipsDB.chars[key].usedLure, true, "the session that ended had a lure")
+  assertEq(lureLines(S), 0, "its lure is not the new session's news")
+  assertEq(reminders(S), 1, "but a player who uses lures is told that this one has none")
+  assertEq(lureTag(ns), "No lure")
+end)
+
+test("a_lure_taken_off_early_is_quiet", function()
+  local ns, S = loadRod()
+  S.setLure(ROD_SLOT, 500)
+  cast(S)
+  S.advance(100)
+  S.setLure(ROD_SLOT, nil)
+  skillChanged(S)
+  assertEq(lureLines(S), 0, "the player's own doing is not announced")
+  assertEq(lureTag(ns), "No lure", "the line still says there is none")
+  S.advance(500)  -- past the time it would have run out
+  skillChanged(S)
+  cast(S)
+  assertEq(lureLines(S), 0, "and its old due time means nothing any more")
+  assertEq(reminders(S), 1, "fishing that resumes without one still gets the reminder")
+end)
+
+test("a_new_lure_replaces_the_tag_and_is_news_again_when_it_runs_out", function()
+  local ns, S = loadRod()
+  local key = ns.CharKey()
+  S.setLure(ROD_SLOT, 60)
+  cast(S)
+  S.advance(61)
+  skillChanged(S)
+  assertEq(lureTag(ns), "No lure")
+  S.setLure(ROD_SLOT, 600)
+  skillChanged(S)
+  assertEq(lureTag(ns), "Lure 10m")
+  assertEq(_G.FishTipsDB.chars[key].session.lureGone, nil, "the mark is taken back")
+  S.advance(590)
+  cast(S)
+  S.advance(11)
+  skillChanged(S)
+  assertEq(lureLines(S), 2, "each lure that runs out is said")
+end)
+
+test("a_skill_event_repaints_for_the_lure_only_when_its_tag_changes", function()
+  local ns, S = loadRod()
+  S.setLure(ROD_SLOT, 500)
+  cast(S)
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  skillChanged(S)
+  assertEq(repaints, 0, "the same minute: nothing to repaint")
+  S.advance(30)
+  skillChanged(S)
+  assertEq(repaints, 1, "a minute less: the line is repainted")
+end)
+
+test("until_maxed_a_lure_brings_the_line_back", function()
+  local ns, S = loadRod(300)
+  assertEq(ns.GetSkillLine(), nil, "maxed, no lure: no line")
+  S.setLure(ROD_SLOT, 500)
+  assertEq(lureTag(ns), "Lure 8m", "a lure on the rod shows the line, before any cast")
+  S.setLure(ROD_SLOT, nil)
+  assertEq(ns.GetSkillLine(), nil, "off again with no session to remember it: no line")
+  S.setLure(ROD_SLOT, 500)
+  cast(S)
+  S.advance(501)
+  skillChanged(S)
+  assertEq(lureTag(ns), "No lure", "the session that had a lure keeps the line once it is gone")
+  S.inventory[ROD_SLOT] = nil
+  assertTrue(ns.GetSkillLine() ~= nil, "even with the rod put away")
+  assertEq(lureTag(ns), nil, "though nothing is said about a lure then")
+  S.inventory[ROD_SLOT] = ROD
+  stopChannel(S)
+  S.advance(31 * 60)
+  cast(S)
+  assertEq(lureTag(ns), "No lure", "the next session expects a lure too, and shows that it has none")
+  stopChannel(S)
+  S.advance(31 * 60)
+  cast(S)
+  assertEq(ns.GetSkillLine(), nil, "the session after one without a lure is back to no line")
+end)
+
+test("the_lure_minutes_count_down_while_the_window_paints", function()
+  local ns, S = loadRod()
+  S.setLure(ROD_SLOT, 150)
+  cast(S)
+  local repaints = 0
+  ns.RegisterRefresh(function()  -- the open window: every repaint asks for the line again
+    repaints = repaints + 1
+    ns.GetSkillLine()
+  end)
+  assertEq(lureTag(ns), "Lure 2m")
+  assertEq(#S.timers, 1, "the paint asks for one more, for when the minute changes")
+  lureTag(ns)
+  lureTag(ns)
+  assertEq(#S.timers, 1, "further paints in that minute ask for nothing")
+  S.advance(29)
+  assertEq(repaints, 0)
+  S.advance(2)
+  assertEq(repaints, 1, "repainted just past the whole minute")
+  assertEq(lureTag(ns), "Lure 1m")
+  S.advance(60)
+  assertEq(repaints, 2)
+  assertEq(lureTag(ns), "Lure <1m")
+  S.advance(60)
+  assertEq(repaints, 3, "and once more as the lure ends")
+  assertEq(lureTag(ns), "No lure")
+  assertEq(lureLines(S), 1, "which is also when its running out is noticed")
+  local pending = 0
+  for _, t in ipairs(S.timers) do if not t.done then pending = pending + 1 end end
+  assertEq(pending, 0, "with no lure left there is nothing to wait for")
+end)
+
+test("a_closed_window_stops_the_lure_countdown", function()
+  local ns, S = loadRod()
+  S.setLure(ROD_SLOT, 150)
+  cast(S)
+  lureTag(ns)  -- one paint, then the window is closed: nothing asks for the line again
+  S.advance(31)
+  assertEq(#S.timers, 1, "the one repaint ran, and nothing armed another")
+  -- A lure put on anew replaces the pending repaint instead of adding to it.
+  local ns2, S2 = loadRod()
+  S2.setLure(ROD_SLOT, 150)
+  cast(S2)
+  lureTag(ns2)
+  S2.setLure(ROD_SLOT, 600)
+  local repaints = 0
+  ns2.RegisterRefresh(function() repaints = repaints + 1 end)
+  lureTag(ns2)
+  S2.advance(31)
+  assertEq(repaints, 1, "the old lure's repaint does nothing; the new one's is the only one")
+end)
+
+test("a_lure_the_client_wont_hand_out_is_neither_shown_nor_missed", function()
+  local SECRET = {}
+  local function seen(setup)
+    local ns, S = loadRod()
+    S.setLure(ROD_SLOT, 60)
+    cast(S)
+    S.advance(61)  -- the lure the session knew has run its time
+    _G.issecretvalue = function(v) return v == SECRET end
+    setup()
+    skillChanged(S)
+    local tag = lureTag(ns)
+    _G.issecretvalue = nil
+    return tag, lureLines(S)
+  end
+  local function assertSilent(how, setup)
+    local tag, lines = seen(setup)
+    assertEq(tag, nil, how .. ": nothing is shown")
+    assertEq(lines, 0, how .. ": and nothing is announced on a guess")
+  end
+  local function enchant(answer)
+    return function() _G.C_PaperDollInfo.GetTemporaryEnchantmentInfo = function() return answer end end
+  end
+  assertSilent("a secret item in the slot", function() _G.GetInventoryItemID = function() return SECRET end end)
+  assertSilent("a secret answer", enchant(SECRET))
+  assertSilent("a secret time", enchant({ remainingTimeMs = SECRET, hasExpirationTime = true }))
+  assertSilent("an answer that isn't a table", enchant("x"))
+  assertSilent("a time that isn't a number", enchant({ remainingTimeMs = "x", hasExpirationTime = true }))
+  local tag, lines = seen(enchant({ remainingTimeMs = 0, hasExpirationTime = false }))
+  assertEq(tag, "Lure <1m", "an enchant with no running time, as the lure is due to end, is the lure still on")
+  assertEq(lines, 0, "so nothing is announced yet")
+  tag, lines = seen(function() end)
+  assertEq(tag, "No lure", "a plain 'no enchant' is the one answer that means it")
+  assertEq(lines, 1)
+end)
+
+test("the_lure_is_remembered_across_a_reload", function()
+  local _, S = loadRod()
+  S.setLure(ROD_SLOT, 300)
+  cast(S)
+  local saved, epoch = deepCopy(_G.FishTipsDB), S.epoch
+  -- A /reload two minutes later: the lure is still on the rod.
+  local ns2, S2 = loadRod(285, { db = saved, setup = function(st) st.epoch = epoch + 120 end })
+  S2.setLure(ROD_SLOT, 180)
+  assertEq(lureTag(ns2), "Lure 3m")
+  assertEq(lureLines(S2), 0)
+  -- A /reload six minutes later: it ran out meanwhile, and the session is paused.
+  local ns3, S3 = loadRod(285, { db = deepCopy(saved), setup = function(st) st.epoch = epoch + 360 end })
+  assertEq(lureTag(ns3), "No lure", "the saved session had a lure, and it is gone")
+  assertEq(lureLines(S3), 0, "a lure already gone at the first look after a reload is old news")
+  cast(S3)
+  assertEq(lureLines(S3), 0)
+  assertEq(reminders(S3), 1, "the reminder at the first cast back covers it")
+end)
+
+test("demo_shows_a_lure_without_asking_the_client", function()
+  local ns, S = loadRod()
+  ns.SetDemo(true)
+  assertEq(ns.SkillLureText(ns.GetSkillLine()), "Lure 8m")
+  assertEq(#S.enchantRequests, 0)
+  assertEq(#S.timers, 0, "the mock lure doesn't count down")
+end)
+
+-- ---- who is reminded: the lureReminders setting
+
+-- A session's break: the channel ends and `minutes` pass with no cast.
+local function breakFor(S, minutes)
+  stopChannel(S)
+  S.advance(minutes * 60)
+end
+
+test("lure_reminders_say_nothing_to_a_player_who_never_used_a_lure", function()
+  local ns, S = loadRod()
+  local key = ns.CharKey()
+  cast(S)
+  breakFor(S, 6)
+  cast(S)            -- resumes after a pause
+  breakFor(S, 31)
+  cast(S)            -- a new session
+  assertEq(lureTag(ns), nil, "no tag")
+  assertEq(reminders(S), 0, "no reminder")
+  assertEq(lureLines(S), 0)
+  assertEq(_G.FishTipsDB.chars[key].usedLure, nil, "and nothing is kept about lures")
+end)
+
+test("lure_reminders_follow_the_last_session", function()
+  local ns, S = loadRod()
+  local key = ns.CharKey()
+  S.setLure(ROD_SLOT, 60)
+  cast(S)            -- session 1, fished with a lure
+  S.advance(61)
+  skillChanged(S)
+  assertEq(lureLines(S), 1)
+  breakFor(S, 31)
+  cast(S)            -- session 2 starts without one
+  assertEq(reminders(S), 1, "a player who used a lure last time is told as the session starts")
+  assertEq(lureTag(ns), "No lure")
+  breakFor(S, 6)
+  cast(S)
+  assertEq(reminders(S), 1, "an inherited habit buys no reminder after a pause")
+  assertEq(lureTag(ns), "No lure", "the tag stays for the session")
+  breakFor(S, 31)
+  cast(S)            -- session 3: the one before it had no lure
+  assertEq(_G.FishTipsDB.chars[key].usedLure, nil, "a session without a lure clears the habit")
+  assertEq(reminders(S), 1, "so nothing more is said")
+  assertEq(lureTag(ns), nil, "or shown")
+end)
+
+test("lure_reminders_always_need_no_history", function()
+  local ns, S = loadRod(285, { db = { settings = { lureReminders = "always" } } })
+  assertEq(lureTag(ns), "No lure", "never a lure, and it is shown all the same")
+  cast(S)
+  assertEq(reminders(S), 1, "said at the session's first cast")
+  S.advance(20)
+  cast(S)
+  assertEq(reminders(S), 1, "not at every cast")
+  breakFor(S, 6)
+  cast(S)
+  assertEq(reminders(S), 2, "again when fishing resumes after a pause")
+  S.setLure(ROD_SLOT, 900)
+  breakFor(S, 6)
+  cast(S)
+  assertEq(reminders(S), 2, "with a lure on there is nothing to remind of")
+  S.setLure(ROD_SLOT, nil)
+  S.inventory[ROD_SLOT] = nil
+  breakFor(S, 6)
+  cast(S)
+  assertEq(reminders(S), 2, "nor without a rod to put one on")
+  assertEq(lureTag(ns), nil)
+  breakFor(S, 31)
+  S.inventory[ROD_SLOT] = ROD
+  cast(S)
+  assertEq(reminders(S), 3, "and at the first cast of every new session")
+  -- A maxed character under "Until maxed": always means the line is there to carry the tag.
+  local ns2 = loadRod(300, { db = { settings = { lureReminders = "always" } } })
+  assertEq(lureTag(ns2), "No lure")
+end)
+
+test("lure_reminders_disabled_leave_only_the_countdown", function()
+  local ns, S = loadRod(300, { db = { settings = { lureReminders = "off" } } })
+  local key = ns.CharKey()
+  S.setLure(ROD_SLOT, 60)
+  cast(S)
+  assertEq(lureTag(ns), "Lure 1m", "the time left still shows")
+  S.advance(61)
+  skillChanged(S)
+  assertEq(lureLines(S), 0, "nothing is said when it runs out")
+  assertTrue(ns.GetSkillLine() ~= nil, "a maxed character's line still stays for the session")
+  assertEq(lureTag(ns), nil, "with no tag on it")
+  breakFor(S, 6)
+  cast(S)
+  breakFor(S, 31)
+  cast(S)
+  assertEq(reminders(S), 0, "and nobody is reminded")
+  assertEq(#S.lureNotes, 0)
+  assertEq(_G.FishTipsDB.chars[key].usedLure, true, "the habit is still kept, for when reminders are turned on")
+  slash(S, "lure auto")
+  assertEq(lureTag(ns), "No lure", "which takes effect at once")
+end)
+
+test("the_lure_settings_are_sanitized", function()
+  local function stored(lureReminders, lureSound)
+    local ns = loadAddon({ db = { settings = { lureReminders = lureReminders, lureSound = lureSound } } })
+    return ns.GetSettings().lureReminders, ns.GetSettings().lureSound
+  end
+  for _, bad in ipairs({ "x", 5, true }) do
+    assertEq(stored(bad, true), "auto", "lure reminders stored as " .. tostring(bad))
+  end
+  for _, bad in ipairs({ "x", 5 }) do
+    assertEq(select(2, stored("auto", bad)), true, "a lure sound stored as " .. tostring(bad))
+  end
+  for _, good in ipairs({ "auto", "always", "off" }) do
+    assertEq(stored(good, false), good)
+  end
+  assertEq(select(2, stored("auto", false)), false, "a sound turned off stays off")
+end)
+
+test("a_lure_notice_asks_for_the_lure_sound_unless_it_is_turned_off", function()
+  local ns, S = loadRod()
+  local got = {}
+  ns.RegisterCatchAlert(function(items) got[#got + 1] = deepCopy(items) end)
+  S.setLure(ROD_SLOT, 60)
+  cast(S)
+  S.advance(61)
+  skillChanged(S)
+  breakFor(S, 6)
+  cast(S)
+  assertSame(got, {
+    { sound = "lure", { line = "your lure ran out." } },
+    { sound = "lure", { line = "you're fishing without a lure." } },
+  }, "the two notices, each with one finished line and the lure's own sound")
+  slash(S, "alerts lure off")
+  breakFor(S, 6)
+  cast(S)
+  assertSame(got[3], { sound = "lure", silent = true, { line = "you're fishing without a lure." } },
+    "with the sound off the line still comes, marked silent")
+end)
+
+test("the_lure_slash_commands_take_effect_at_once", function()
+  local ns, S = loadRod()
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  assertEq(lureTag(ns), nil)
+  slash(S, "lure always")
+  assertEq(ns.GetSettings().lureReminders, "always")
+  assertEq(repaints, 1, "the window is repainted: the tag may have come or gone")
+  assertEq(lureTag(ns), "No lure")
+  slash(S, "lure off")
+  assertEq(lureTag(ns), nil)
+  slash(S, "alerts lure off")
+  assertEq(ns.GetSettings().lureSound, false)
+end)
+
+test("with_the_skill_line_disabled_no_lure_setting_brings_anything_back", function()
+  local _, S = loadRod(285, { db = { settings = { fishingSkill = "off", lureReminders = "always" } } })
+  cast(S)
+  breakFor(S, 6)
+  cast(S)
+  assertEq(#S.lureNotes, 0, "nothing is said")
+  assertEq(#S.enchantRequests, 0, "and the pole isn't looked at")
+end)
+
+test("the_dev_alert_test_previews_the_lure_notice_too", function()
+  local ns = loadAddon({})
+  local got = {}
+  ns.RegisterCatchAlert(function(items) got[#got + 1] = deepCopy(items) end)
+  _G.SlashCmdList["FISHTIPS"]("alerttest")
+  assertEq(#got, 2, "the catch alert, then the lure notice")
+  assertSame(got[2], { sound = "lure", { line = "your lure ran out." } })
+end)
+
+-- ---- what a cast tells Core's callers, and what a session leaves behind
+
+test("a_cast_says_whether_it_starts_or_resumes_a_session", function()
+  local function watch(ns)
+    local seen, real = {}, ns.NoteLureCast
+    ns.NoteLureCast = function(isNew, resumed)
+      seen[#seen + 1] = (isNew and "new" or "") .. (resumed and "resumed" or "")
+      return real(isNew, resumed)
+    end
+    return seen
+  end
+  local ns, S = loadAddon({})
+  local seen = watch(ns)
+  cast(S)            -- the first cast ever
+  S.advance(20)
+  cast(S)            -- the next one
+  S.advance(299)
+  cast(S)            -- just inside the pause grace
+  S.advance(300)
+  cast(S)            -- the grace has passed: fishing resumes
+  S.advance(31 * 60)
+  cast(S)            -- the idle rule: a new session, which resumes nothing
+  ns.ResetSession()
+  cast(S)            -- after the New session button
+  assertEq(table.concat(seen, ","), "new,,,resumed,new,new")
+  -- After a /reload the gap is measured on the wall clock.
+  local saved, epoch = deepCopy(_G.FishTipsDB), S.epoch
+  local ns2, S2 = loadAddon({ db = saved, setup = function(st) st.epoch = epoch + 400 end })
+  local seen2 = watch(ns2)
+  cast(S2)
+  assertEq(seen2[1], "resumed")
+  assertSame({ ns2.RecordCast() }, { false, false }, "the seam itself returns the two facts")
+end)
+
+test("a_session_that_ends_leaves_only_whether_it_had_a_lure", function()
+  -- Ended by the New session button.
+  local ns, S = loadRod()
+  local key = ns.CharKey()
+  S.setLure(ROD_SLOT, 600)
+  cast(S)
+  ns.ResetSession()
+  assertEq(ns.LastSessionHadLure(), true, "the button")
+  local c = _G.FishTipsDB.chars[key]
+  assertSame(c, { lifetime = c.lifetime, usedLure = true }, "the one field a session leaves on the character")
+  -- Ended at login, by a saved session that outlived its break.
+  local _, S1 = loadRod()
+  S1.setLure(ROD_SLOT, 600)
+  cast(S1)
+  local saved, epoch = deepCopy(_G.FishTipsDB), S1.epoch
+  local ns2, S2 = loadRod(285, { db = saved, setup = function(st) st.epoch = epoch + 7200 end })
+  assertEq(_G.FishTipsDB.chars[key].session, nil, "the saved session was dropped")
+  assertEq(ns2.LastSessionHadLure(), true, "a snapshot dropped at login")
+  assertEq(lureTag(ns2), "No lure", "so the tag is there before the first cast")
+  cast(S2)
+  assertEq(reminders(S2), 1, "and the first cast reminds")
+  -- A stored flag that isn't `true` reads as none.
+  local ns3 = loadAddon({ db = { version = 1, chars = { ["Tester-TestRealm"] = { usedLure = "yes" } } } })
+  assertEq(ns3.LastSessionHadLure(), false)
+end)
+
+-- ---- the same in WoW: Forever, where the pole is a weapon in the main hand
+
+test("forever_lure_reminders_follow_the_same_rules", function()
+  -- The default: the habit of the last session, kept under the character's full name.
+  local ns, S = loadPole()
+  S.setLure(MAIN_HAND, 60, 263)
+  castForever(S)
+  S.advance(61)
+  skillChanged(S)
+  assertEq(lureLines(S), 1)
+  stopChannel(S)
+  S.advance(31 * 60)
+  castForever(S)
+  assertEq(_G.FishTipsDB.chars[FOREVER_OWN].usedLure, true)
+  assertEq(reminders(S), 1, "the new session is told it has no lure")
+  assertEq(lureTag(ns), "No lure")
+  -- Always: whenever a pole is in hand, and never for another weapon.
+  local ns2, S2 = loadPole(7, 75, { db = { settings = { lureReminders = "always" } } })
+  assertEq(lureTag(ns2), "No lure")
+  castForever(S2)
+  assertEq(reminders(S2), 1)
+  S2.inventory[MAIN_HAND] = STAFF
+  stopChannel(S2)
+  S2.advance(6 * 60)
+  castForever(S2)
+  assertEq(reminders(S2), 1, "a staff in hand is no pole without a lure")
+  assertEq(lureTag(ns2), nil)
+  -- Disabled: the countdown only.
+  local ns3, S3 = loadPole(7, 75, { db = { settings = { lureReminders = "off" } } })
+  S3.setLure(MAIN_HAND, 60, 263)
+  castForever(S3)
+  assertEq(lureTag(ns3), "Lure 1m")
+  S3.advance(61)
+  skillChanged(S3)
+  assertEq(lureTag(ns3), nil)
+  assertEq(#S3.lureNotes, 0)
+end)
+
+test("forever_the_lure_is_read_from_a_pole_in_the_main_hand", function()
+  local ns, S = loadPole()
+  S.setLure(ROD_SLOT, 500)  -- Retail's slot, which this game never asks about
+  assertEq(lureTag(ns), nil)
+  S.setLure(MAIN_HAND, 500, 263)
+  assertEq(lureTag(ns), "Lure 8m")
+  assertSame(S.enchantRequests, { MAIN_HAND, MAIN_HAND }, "only the main hand")
+end)
+
+test("forever_another_weapons_enchant_is_not_a_lure", function()
+  local ns, S = loadPole()
+  S.inventory[MAIN_HAND] = STAFF
+  S.setLure(MAIN_HAND, 1700, 40)  -- a weapon's own temporary enchant
+  castForever(S)
+  skillChanged(S)
+  assertEq(lureTag(ns), nil, "a staff's enchant is not a lure")
+  assertEq(#S.enchantRequests, 0, "a weapon that isn't a pole isn't even asked")
+  S.inventory[MAIN_HAND] = 99999  -- an item the client can't classify
+  assertEq(lureTag(ns), nil)
+  assertEq(#S.enchantRequests, 0)
+  assertEq(_G.FishTipsDB.chars[FOREVER_OWN].session.lureEnd, nil, "and nothing was remembered")
+end)
+
+test("forever_a_lure_running_out_while_fishing_says_so_once", function()
+  local ns, S = loadPole()
+  S.setLure(MAIN_HAND, 60, 263)
+  castForever(S)
+  assertEq(_G.FishTipsDB.chars[FOREVER_OWN].session.lureEnd, S.epoch + 60)
+  S.advance(61)
+  skillChanged(S)
+  skillChanged(S)  -- that game says it twice
+  assertEq(lureLines(S), 1)
+  assertEq(lureTag(ns), "No lure")
+end)
+
+test("forever_a_pole_put_away_claims_nothing_and_its_lure_comes_back_with_it", function()
+  local ns, S = loadPole()
+  S.setLure(MAIN_HAND, 500, 263)
+  castForever(S)
+  S.advance(60)
+  S.inventory[MAIN_HAND] = STAFF  -- swapped for a weapon: the lure stays on the pole, in the bags
+  skillChanged(S)
+  assertEq(lureLines(S), 0, "a lure out of sight has not run out")
+  assertEq(lureTag(ns), nil, "and with no pole in hand there is nothing to say")
+  S.advance(60)
+  S.inventory[MAIN_HAND] = POLE
+  skillChanged(S)
+  assertEq(lureTag(ns), "Lure 6m", "back with the pole, two minutes shorter")
+  -- One that runs out in the bags is noticed when the pole is back in hand.
+  S.inventory[MAIN_HAND] = STAFF
+  S.advance(400)
+  skillChanged(S)
+  assertEq(lureLines(S), 0)
+  S.inventory[MAIN_HAND] = POLE
+  castForever(S)
+  assertEq(lureLines(S), 1)
+  assertEq(lureTag(ns), "No lure")
+end)
+
+test("forever_until_maxed_a_lure_brings_the_line_back_for_its_session", function()
+  local ns, S = loadPole(300, 300)
+  assertEq(ns.GetSkillLine(), nil, "at the end of the range, no lure: no line")
+  S.setLure(MAIN_HAND, 500, 263)
+  castForever(S)
+  assertEq(lureTag(ns), "Lure 8m")
+  S.advance(501)
+  skillChanged(S)
+  assertEq(lureTag(ns), "No lure", "the session keeps the line")
+end)
+
+test("forever_looking_at_the_pole_files_nothing_under_a_guess", function()
+  -- No surname yet: reads answer under a first-name guess, which nothing is filed under.
+  local ns, S = loadPole(7, 75, { setup = function(st) st.surname = nil end })
+  S.setLure(MAIN_HAND, 500, 263)
+  assertEq(lureTag(ns), "Lure 8m")
+  skillChanged(S)
+  assertEq(next(_G.FishTipsDB.chars), nil, "looking at the pole writes nothing")
+  assertEq(ns.GetLure(), nil, "and nothing is remembered without a session")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Casting (Casting.lua): what the cast triggers ask the game to bind, and when. The
+-- binding calls are recording stubs, so these prove the timing and the guards, never
+-- that the game casts.
+-- ---------------------------------------------------------------------------
+
+-- A world with the cast mode chosen, the way the options dropdown applies it.
+local function loadCasting(mode, opts)
+  local ns, S = loadAddon(opts)
+  ns.GetSettings().castMode = mode
+  ns.Casting.ApplyMode()
+  return ns, S
+end
+
+-- The player's key for Cast Fishing, for loadAddon's setup hook.
+local function boundToF(st) st.bindingKeys.FISHTIPSCAST = { "F" } end
+
+-- A mouse button goes down, as the client announces it: on the world unless a UI
+-- `region` is given (the event carries the region under the pointer, and none for the
+-- world).
+local function press(S, button, region) S.fire("GLOBAL_REGION_MOUSE_DOWN", region, button) end
+local function rightPress(S, region) press(S, "RightButton", region) end
+
+-- A UI frame as that event hands it over. Reading anything from it fails the test: the
+-- region may be a frame an addon must not touch.
+local function uiRegion()
+  return setmetatable({}, {
+    __index = function() error("the region was indexed") end,
+    __newindex = function() error("the region was written to") end,
+    __call = function() error("the region was called") end,
+  })
+end
+
+-- The frame Casting.lua listens on: the last it creates, after its two binding owners.
+local function castingFrame(S) return S.frames[6] end
+
+-- Two right presses `gap` seconds apart (a comfortable double-click by default).
+local function rightPair(S, gap)
+  rightPress(S)
+  S.advance(gap or 0.2)
+  rightPress(S)
+end
+
+test("double_click_arms_on_the_second_quick_right_press", function()
+  local _, S = loadCasting("doubleclick")
+  rightPress(S)
+  assertEq(S.boundSpell("BUTTON2"), nil, "one press arms nothing")
+  S.advance(0.2)
+  rightPress(S)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing", "the second binds the right button to the cast")
+end)
+
+test("a_press_on_a_ui_frame_never_arms", function()
+  local _, S = loadCasting("doubleclick")
+  local bag = uiRegion()
+  rightPress(S, bag)
+  S.advance(0.2)
+  rightPress(S, bag)
+  assertEq(S.boundSpell("BUTTON2"), nil, "a double right-click on a bag is not a cast")
+  S.advance(1)
+  rightPress(S)
+  S.advance(0.2)
+  rightPress(S, bag)
+  assertEq(S.boundSpell("BUTTON2"), nil, "nor is one that ends on the bag")
+  S.advance(1)
+  rightPress(S, bag)
+  S.advance(0.2)
+  rightPress(S)
+  assertEq(S.boundSpell("BUTTON2"), nil, "nor one that starts there")
+end)
+
+test("a_ui_press_is_not_half_of_a_pair", function()
+  local _, S = loadCasting("doubleclick")
+  rightPress(S)
+  S.advance(0.1)
+  rightPress(S, uiRegion())  -- ignored whole: it neither completes the pair nor restarts it
+  S.advance(0.1)
+  rightPress(S)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing", "the two presses on the water are the pair")
+end)
+
+test("a_region_the_client_wont_hand_out_counts_as_a_ui_frame", function()
+  local SECRET = {}
+  local _, S = loadCasting("doubleclick")
+  _G.issecretvalue = function(v) return v == SECRET end
+  rightPress(S, SECRET)
+  S.advance(0.2)
+  rightPress(S, SECRET)
+  local bound = S.boundSpell("BUTTON2")
+  _G.issecretvalue = nil
+  assertEq(bound, nil)
+end)
+
+test("casting_listens_to_exactly_these_events", function()
+  local _, S = loadCasting("doubleclick")
+  assertSame(castingFrame(S).events, {
+    PLAYER_LOGIN = true, PLAYER_REGEN_DISABLED = true, PLAYER_REGEN_ENABLED = true,
+    GLOBAL_REGION_MOUSE_DOWN = true,
+  }, "Casting's frame")
+  S.fire("GLOBAL_MOUSE_DOWN", "RightButton")
+  S.advance(0.2)
+  S.fire("GLOBAL_MOUSE_DOWN", "RightButton")
+  assertEq(S.boundSpell("BUTTON2"), nil, "the event that carries no region is not listened to")
+end)
+
+test("a_pair_too_slow_or_too_fast_does_not_arm", function()
+  local _, S = loadCasting("doubleclick")
+  rightPair(S, 0.31)
+  assertEq(S.boundSpell("BUTTON2"), nil, "slower than the double-click window")
+  S.advance(0.2)
+  rightPress(S)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing", "but the late press opened a new pair")
+  local _, S2 = loadCasting("doubleclick")
+  rightPair(S2, 0.03)
+  assertEq(S2.boundSpell("BUTTON2"), nil, "closer together than two real clicks")
+end)
+
+test("the_double_click_window_follows_the_setting", function()
+  local ns, S = loadCasting("doubleclick")
+  ns.GetSettings().castDelay = 0.6
+  rightPair(S, 0.5)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing")
+end)
+
+test("the_double_click_arms_only_in_its_cast_modes", function()
+  for mode, want in pairs({ off = false, key = false, doubleclick = true, both = true }) do
+    local _, S = loadCasting(mode)
+    rightPair(S)
+    assertEq(S.boundSpell("BUTTON2") ~= nil, want, "cast mode " .. mode)
+  end
+end)
+
+test("the_double_click_does_not_arm_where_a_cast_is_not_meant", function()
+  local function armed(setup, button)
+    local _, S = loadCasting("doubleclick")
+    if setup then setup(S) end
+    press(S, button or "RightButton")
+    S.advance(0.2)
+    press(S, button or "RightButton")
+    return S.boundSpell("BUTTON2") ~= nil
+  end
+  assertEq(armed(), true, "a plain pair of right presses")
+  assertEq(armed(function(S) S.inCombat = true end), false, "in combat")
+  assertEq(armed(function(S) S.mouseDown.LeftButton = true end), false, "with the left button held, which is steering")
+  assertEq(armed(function(S) S.setLoot({ { itemID = 111 } }) end), false, "over an open loot window")
+  assertEq(armed(nil, "LeftButton"), false, "a pair of left presses")
+  assertEq(armed(nil, nil), true, "and nothing above broke the plain pair")
+end)
+
+test("a_cast_just_made_is_not_armed_again_for_half_a_second", function()
+  local _, S = loadCasting("doubleclick")
+  rightPair(S)
+  cast(S)  -- the cast went out, which released the binding
+  assertEq(S.boundSpell("BUTTON2"), nil)
+  S.advance(0.1)
+  rightPair(S)
+  assertEq(S.boundSpell("BUTTON2"), nil, "presses in the same burst arm nothing")
+  S.advance(0.3)
+  rightPair(S)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing", "a new double-click half a second on recasts")
+end)
+
+test("the_one_shot_binding_is_released_the_moment_the_cast_goes_out", function()
+  local _, S = loadCasting("doubleclick")
+  rightPair(S)
+  S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 12345)  -- some other channel
+  assertEq(S.boundSpell("BUTTON2"), "Fishing", "another spell's channel leaves it armed")
+  cast(S)
+  assertEq(S.boundSpell("BUTTON2"), nil, "the fishing channel releases it")
+end)
+
+test("the_one_shot_binding_is_released_by_its_timer_when_no_cast_follows", function()
+  local _, S = loadCasting("doubleclick")
+  rightPair(S)
+  S.advance(0.5)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing", "still armed for the window plus a quarter second")
+  S.advance(0.1)
+  assertEq(S.boundSpell("BUTTON2"), nil, "then released: the cast never started a channel")
+end)
+
+test("releasing_the_one_shot_binding_leaves_the_keybind", function()
+  local _, S = loadCasting("both", { setup = boundToF })
+  rightPair(S)
+  cast(S)
+  assertEq(S.boundSpell("BUTTON2"), nil)
+  assertEq(S.boundSpell("F"), "Fishing")
+end)
+
+test("combat_starting_releases_the_one_shot_binding", function()
+  local _, S = loadCasting("both", { setup = boundToF })
+  local before = #S.printed
+  S.fire("PLAYER_REGEN_DISABLED")
+  assertEq(#S.printed, before, "with nothing armed, nothing happens")
+  rightPair(S)
+  S.fire("PLAYER_REGEN_DISABLED")
+  assertEq(S.boundSpell("BUTTON2"), nil, "the right button is free for the fight")
+  assertEq(S.boundSpell("F"), "Fishing", "the player's own key is left alone")
+  assertEq(#S.printed, before, "and nothing is said")
+end)
+
+test("a_release_that_combat_blocked_says_so_and_lands_after_the_fight", function()
+  local _, S = loadCasting("doubleclick")
+  rightPair(S)
+  S.inCombat = true  -- the lockdown was already in effect when the event arrived
+  S.fire("PLAYER_REGEN_DISABLED")
+  assertEq(S.boundSpell("BUTTON2"), "Fishing", "the binding could not be cleared")
+  assertEq(S.printed[#S.printed], PREFIX .. "combat started mid-cast -- the right mouse button stays bound "
+    .. "to Cast Fishing until the fight ends (the game blocks binding changes in combat). "
+    .. "This shouldn't happen -- please report it so we can look into it.")
+  S.inCombat = false
+  S.fire("PLAYER_REGEN_ENABLED")
+  assertEq(S.boundSpell("BUTTON2"), nil, "released when the fight ends")
+end)
+
+test("the_keybind_follows_the_cast_mode", function()
+  local ns, S = loadCasting("key", { setup = function(st) st.bindingKeys.FISHTIPSCAST = { "F", "CTRL-F" } end })
+  assertEq(S.boundSpell("F"), "Fishing", "the first key bound to Cast Fishing casts")
+  assertEq(S.boundSpell("CTRL-F"), "Fishing", "and so does the second")
+  for _, mode in ipairs({ "off", "doubleclick" }) do
+    ns.GetSettings().castMode = mode
+    ns.Casting.ApplyMode()
+    assertEq(S.boundSpell("F"), nil, "cast mode " .. mode .. " releases the key")
+    assertEq(S.boundSpell("CTRL-F"), nil)
+  end
+  ns.GetSettings().castMode = "both"
+  ns.Casting.ApplyMode()
+  assertEq(S.boundSpell("F"), "Fishing", "and both binds it again")
+end)
+
+test("the_keybind_is_applied_at_login_and_after_combat_never_during", function()
+  local ns, S = loadAddon({ setup = boundToF, db = { settings = { castMode = "key" } } })
+  assertEq(S.boundSpell("F"), "Fishing", "a saved cast mode is applied at login")
+  S.inCombat = true
+  ns.GetSettings().castMode = "off"
+  ns.Casting.ApplyMode()
+  assertEq(S.boundSpell("F"), "Fishing", "nothing is changed in combat")
+  S.inCombat = false
+  S.fire("PLAYER_REGEN_ENABLED")
+  assertEq(S.boundSpell("F"), nil, "the change lands when the fight ends")
+end)
+
+test("the_cast_is_bound_by_the_games_own_name_for_fishing", function()
+  local _, S = loadCasting("both", { setup = function(st)
+    boundToF(st)
+    st.spellNames = { [7620] = "Angeln", [131474] = "Angeln", [131476] = "Angeln" }
+  end })
+  assertEq(S.boundSpell("F"), "Angeln")
+  rightPair(S)
+  assertEq(S.boundSpell("BUTTON2"), "Angeln")
+end)
+
+test("the_key_bindings_entry_is_named_and_reapplies_the_keybind", function()
+  local _, S = loadCasting("key", { setup = boundToF })
+  assertEq(_G.BINDING_NAME_FISHTIPSCAST, "Cast Fishing", "the label in the game's Key Bindings list")
+  S.overrides = {}  -- something cleared every override
+  _G.FishTips_RunKeybind()
+  assertEq(S.boundSpell("F"), "Fishing", "pressing the key puts its override back")
+end)
+
+test("the_slash_command_applies_the_cast_mode", function()
+  local _, S = loadAddon({ setup = boundToF })
+  slash(S, "cast both")
+  assertEq(S.boundSpell("F"), "Fishing")
+  rightPair(S)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing")
+end)
+
+test("forever_the_double_click_and_the_keybind_bind_the_cast_the_same_way", function()
+  local ns, S = loadForever({ setup = boundToF })
+  ns.GetSettings().castMode = "both"
+  ns.Casting.ApplyMode()
+  assertEq(S.boundSpell("F"), "Fishing")
+  rightPress(S, uiRegion())
+  S.advance(0.2)
+  rightPress(S, uiRegion())
+  assertEq(S.boundSpell("BUTTON2"), nil, "a double right-click on a UI frame is not a cast there either")
+  S.advance(1)
+  rightPair(S)
+  assertEq(S.boundSpell("BUTTON2"), "Fishing")
+  castForever(S)
+  assertEq(S.boundSpell("BUTTON2"), nil, "that game's own fishing channel releases the one-shot")
+  assertEq(S.boundSpell("F"), "Fishing")
+end)
+
+-- ---------------------------------------------------------------------------
+-- The options panel in every world
+-- ---------------------------------------------------------------------------
+
+-- Whether the panel would draw a control as usable: every predicate it carries holds,
+-- its own and the one it was nested with.
+local function usable(S, key)
+  local c = S.panel.byKey[key]
+  for _, predicate in ipairs(c.predicates or {}) do
+    if not predicate() then return false end
+  end
+  return not c.enabled or (c.enabled() and true or false)
+end
+
+local function auctionatorOptionsFollowAuctionator(load)
+  local ns, S = load({})
+  for _, key in ipairs({ "auctionatorPrices", "valueAlerts" }) do
+    assertEq(S.panel.byKey[key].parent, nil, key .. " stays top-level")
+    assertEq(usable(S, key), false, key .. " is grayed out without Auctionator")
+  end
+  ns.GetSettings().valueAlerts = true
+  assertEq(usable(S, "alertValueGold"), false, "and so is the threshold, whatever its checkbox says")
+  assertEq(usable(S, "autoLoot"), true, "a control that needs nothing is not")
+  S.setPrices({})  -- Auctionator is there
+  assertEq(usable(S, "auctionatorPrices"), true)
+  assertEq(usable(S, "valueAlerts"), true)
+  assertEq(usable(S, "alertValueGold"), true)
+  ns.GetSettings().valueAlerts = false
+  assertEq(usable(S, "alertValueGold"), false, "the threshold still follows its checkbox")
+end
+
+test("options_that_need_auctionator_are_grayed_out_without_it", function()
+  auctionatorOptionsFollowAuctionator(loadAddon)
+end)
+
+test("forever_options_that_need_auctionator_are_grayed_out_without_it", function()
+  auctionatorOptionsFollowAuctionator(loadForever)
+end)
+
+test("the_lure_controls_follow_the_skill_line_and_each_other", function()
+  local function check(load)
+    local ns, S = load({})
+    local p, s = S.panel.byKey, ns.GetSettings()
+    assertEq(p.lureReminders.kind, "dropdown")
+    assertEq(p.lureSound.kind, "checkbox")
+    local choices = {}
+    for _, o in ipairs(p.lureReminders.options()) do choices[#choices + 1] = o.value .. "=" .. o.label end
+    assertEq(table.concat(choices, ", "), "auto=When I use lures, always=Always, off=Disabled")
+    assertSame(p.lureSound.reevaluatedBy, { "FishTips_lureReminders" },
+      "the sound is looked at again when the reminders change, which its parent doesn't cover")
+    assertEq(usable(S, "lureReminders"), true)
+    assertEq(usable(S, "lureSound"), true)
+    s.lureReminders = "off"
+    assertEq(usable(S, "lureReminders"), true)
+    assertEq(usable(S, "lureSound"), false, "no reminders, no sound to choose")
+    s.lureReminders = "always"
+    s.fishingSkill = "off"
+    assertEq(usable(S, "lureReminders"), false, "with the skill line disabled neither does anything")
+    assertEq(usable(S, "lureSound"), false)
+    local repaints = 0
+    ns.RegisterRefresh(function() repaints = repaints + 1 end)
+    S.panel.callbacks["FishTips_lureReminders"]()
+    assertEq(repaints, 1, "changing the reminders in the panel repaints the window")
+  end
+  check(loadAddon)
+  check(loadForever)
+end)
+
+test("slash_config_opens_the_options_category", function()
+  local _, S = loadAddon({})
+  assertTrue(S.panel.registered, "the panel is registered in a plain world")
+  _G.SlashCmdList["FISHTIPS"]("config")
+  assertEq(S.panel.opened, 1, "the category the panel registered")
+  S.panel.opened = nil
+  _G.SlashCmdList["FISHTIPS"]("options")
+  assertEq(S.panel.opened, 1, "the other word for it")
 end)
 
 -- ---------------------------------------------------------------------------

@@ -28,10 +28,18 @@ local IS_FOREVER = WOW_PROJECT_ID == (WOW_PROJECT_CAMELOT or 18)
 --   ns.FISHING_SKILL_TOP   the rank the skill ends at, where a line's cap is not it:
 --                        Forever's cap is the tier trained so far (75, 150, ...), and
 --                        the range ends at 300. nil where the line's cap is the end.
+--   ns.FISHING_POLE_SLOT   the inventory slot a fishing pole is equipped in, where
+--                        Skill.lua looks for a lure. Retail has a slot for the fishing
+--                        tool alone, 28; Forever's pole is a weapon in the main hand, 16.
+--   ns.FISHING_POLE_IS_WEAPON  whether that slot takes other weapons too. Their own
+--                        temporary enchants are not lures, so there the item is first
+--                        checked for being a pole.
 ns.HAS_ANGLIN_SCORE = not IS_FOREVER
 ns.PRICE_DETAIL = IS_FOREVER and "all" or "gold"
 ns.FISHING_SKILL_LINE = IS_FOREVER and 356 or 2911
 ns.FISHING_SKILL_TOP = IS_FOREVER and 300 or nil
+ns.FISHING_POLE_SLOT = IS_FOREVER and 16 or 28
+ns.FISHING_POLE_IS_WEAPON = IS_FOREVER
 
 -- ---------------------------------------------------------------------------
 -- Refresh notification (data layer -> presentation)
@@ -91,7 +99,9 @@ end
 -- delivers sound + chat and deliberately never touches window visibility.
 -- Score.lua fires it as well, after the loot window, for catch rank-ups: entries with
 -- `rankUp` and a finished chat `line`, and `silent` set on the array itself when the
--- lines are to be printed without the sound.
+-- lines are to be printed without the sound. Skill.lua fires it for the lure: one entry
+-- with a finished `line`, and `sound = "lure"` on the array, which asks for the lure
+-- sound in place of the catch fanfare (`silent` as above).
 local catchAlerters = {}
 
 function ns.RegisterCatchAlert(fn)
@@ -187,7 +197,7 @@ end
 -- lazily at the next cast (never by a timer or zone event), so a finished session
 -- stays readable on screen until fishing actually resumes.
 -- ---------------------------------------------------------------------------
-local realSession = {}  -- [charKey] = { casts, zones, activeTime, lastCastAt, lastCastEpoch, lastCastZone, scoreGain, skillGain }
+local realSession = {}  -- [charKey] = { casts, zones, activeTime, lastCastAt, lastCastEpoch, lastCastZone, scoreGain, skillGain, lureEnd, lureGone }
 
 -- The per-gap cap on counted session time (seconds); also the auto-hide delay.
 local function pauseGraceSecs()
@@ -231,7 +241,7 @@ function ns.SessionElapsed()
   -- instead and the displayed minutes never dip.
   if sess.lastCastAt then
     elapsed = elapsed + math.min(GetTime() - sess.lastCastAt, clockGraceSecs())
-  elseif sess.lastCastEpoch and time then
+  elseif sess.lastCastEpoch then
     elapsed = elapsed + math.min(time() - sess.lastCastEpoch, clockGraceSecs())
   end
   return elapsed
@@ -253,7 +263,7 @@ function ns.IsSessionIdle()
   local gap
   if sess.lastCastAt then
     gap = GetTime() - sess.lastCastAt
-  elseif sess.lastCastEpoch and time then
+  elseif sess.lastCastEpoch then
     gap = time() - sess.lastCastEpoch
   end
   return gap == nil or gap >= pauseGraceSecs()
@@ -272,7 +282,6 @@ end
 
 local function armPauseTimer()
   pauseGen = pauseGen + 1
-  if not (C_Timer and C_Timer.After) then return end
   local key = ns.CharKey()
   local sess = key and realSession[key]
   if not (sess and sess.lastCastAt) then return end
@@ -395,7 +404,7 @@ function ns.GetCurrentLocation()
   local zone = GetRealZoneText()
   if not zone or zone == "" then zone = UNKNOWN end
   local sub = GetSubZoneText() or ""
-  local mapID = C_Map and C_Map.GetBestMapForUnit("player") or nil
+  local mapID = C_Map.GetBestMapForUnit("player")
   return { zone = zone, subZone = sub, isSpecialPool = false, mapID = mapID }
 end
 
@@ -579,6 +588,12 @@ local AUC_CALLER = addonName  -- non-empty callerID the API requires; just our n
 local function auctionatorPresent()
   return Auctionator ~= nil and Auctionator.API ~= nil and Auctionator.API.v1 ~= nil
     and Auctionator.API.v1.GetAuctionPriceByItemID ~= nil
+end
+
+-- The same question for the options panel, which grays out the controls that can do
+-- nothing without Auctionator.
+function ns.HasAuctionator()
+  return auctionatorPresent()
 end
 
 -- True only when the user opted in AND Auctionator's API is actually present. Single
@@ -770,18 +785,14 @@ local FISHING_BASE_ID = 7620       -- classic base "Fishing" skill, in both game
 local fishingName
 function ns.FishingSpellName()
   if fishingName then return fishingName end
-  local n
-  if C_Spell and C_Spell.GetSpellName then
-    n = C_Spell.GetSpellName(FISHING_BASE_ID) or C_Spell.GetSpellName(FISHING_CHANNEL_ID)
-        or C_Spell.GetSpellName(FISHING_SPELL_ID)
-  end
+  local n = C_Spell.GetSpellName(FISHING_BASE_ID) or C_Spell.GetSpellName(FISHING_CHANNEL_ID)
+      or C_Spell.GetSpellName(FISHING_SPELL_ID)
   if n then fishingName = n end
   return n or "Fishing"
 end
 
 local function spellNameByID(spellID)
-  if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(spellID) end
-  return nil
+  return C_Spell.GetSpellName(spellID)
 end
 
 local function isFishingSpell(spellID)
@@ -795,7 +806,7 @@ end
 local function currentZoneSub()
   local zone = GetRealZoneText()
   if not zone or zone == "" then zone = UNKNOWN end
-  local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or nil
+  local mapID = C_Map.GetBestMapForUnit("player")
   return zone, (GetSubZoneText() or ""), mapID
 end
 
@@ -863,6 +874,16 @@ local function sessionOf(key)
   return sess
 end
 
+-- A session is over: the boundary at a cast, a snapshot that outlived its break, or the
+-- New session button. One thing is kept from it, on the character and outside any
+-- session: whether it had a lure on. The next session's lure reminders follow that
+-- habit (Skill.lua), and a session without a lure clears it again.
+local function retireSession(key, sess)
+  local db = ns.db
+  local c = db and db.chars and db.chars[key]
+  if c then c.usedLure = (sess.lureEnd ~= nil or sess.lureGone == true) or nil end
+end
+
 -- One quiet line when a session ends itself, so the reset isn't a mystery -- the
 -- closed session's final tally. Skipped when it caught nothing, and not used for the
 -- manual "New session" button (the player asked for that reset).
@@ -901,7 +922,7 @@ local function writeKey()
   if key and not charKey then
     charKey = key
     local db = ns.db
-    local guid = UnitGUID and UnitGUID("player")
+    local guid = UnitGUID("player")
     if db and guid ~= nil and not isSecret(guid) then
       db.chars = db.chars or {}
       local c = db.chars[key]
@@ -912,9 +933,13 @@ local function writeKey()
   return key
 end
 
+-- Counts a fishing cast and judges the session boundary. Returns two facts about the
+-- cast, for whoever has something to say at such a moment (the lure reminders): whether
+-- it began a session, and whether it resumed one after a pause (a gap of the pause
+-- grace or more since the cast before it).
 function ns.RecordCast()
   local key = writeKey()
-  if not key then return end
+  if not key then return false, false end
   local life = lifetimeOf(key)
   if life then life.casts = (life.casts or 0) + 1 end
   local sess = sessionOf(key)
@@ -926,25 +951,28 @@ function ns.RecordCast()
   local gap
   if sess.lastCastAt then
     gap = now - sess.lastCastAt
-  elseif sess.lastCastEpoch and time then
+  elseif sess.lastCastEpoch then
     gap = time() - sess.lastCastEpoch
   end
   local zoneChanged = sess.lastCastZone ~= nil and zone ~= sess.lastCastZone
   if sessionEnded(gap, zoneChanged) then
     summarizeSession(sess, (sess.activeTime or 0) + math.min(gap or 0, clockGraceSecs()))
+    retireSession(key, sess)
     realSession[key] = nil
     sess = sessionOf(key)
     gap = nil
   end
+  local resumed = gap ~= nil and gap >= pauseGraceSecs()
   -- Active-time clock: the gap counts toward elapsed only up to the pause grace.
   if gap then
     sess.activeTime = (sess.activeTime or 0) + math.min(gap, clockGraceSecs())
   end
   sess.casts = (sess.casts or 0) + 1
   sess.lastCastAt = now
-  sess.lastCastEpoch = time and time() or nil
+  sess.lastCastEpoch = time()
   sess.lastCastZone = zone
   ns.FireRefresh()
+  return sess.casts == 1, resumed
 end
 
 -- Reset the live session for the current character: drop the in-memory session store
@@ -955,6 +983,7 @@ end
 function ns.ResetSession()
   local key = ns.CharKey()
   if key then
+    if realSession[key] then retireSession(key, realSession[key]) end
     realSession[key] = nil
     local db = ns.db
     local c = db and db.chars and db.chars[key]
@@ -995,6 +1024,40 @@ function ns.GetSkillGain()
   local key = ns.CharKey()
   local sess = key and realSession[key]
   return sess and sess.skillGain or nil
+end
+
+-- The lure the session has seen (Skill.lua looks at the pole). lureEnd is the second a
+-- lure seen on the pole is due to run out, and lureGone says that the session's last
+-- lure is gone with none put on since. The second is wall-clock time, so it means the
+-- same after a /reload. Like the skill gain, neither starts a session: a lure seen
+-- before the first cast is shown and not remembered. NoteLure is true when it was.
+function ns.NoteLure(endEpoch)
+  local key = ns.CharKey()
+  local sess = key and realSession[key]
+  if not sess then return false end
+  sess.lureEnd, sess.lureGone = endEpoch, nil
+  return true
+end
+
+function ns.NoteLureGone()
+  local key = ns.CharKey()
+  local sess = key and realSession[key]
+  if sess then sess.lureEnd, sess.lureGone = nil, true end
+end
+
+function ns.GetLure()
+  local key = ns.CharKey()
+  local sess = key and realSession[key]
+  if not sess then return nil, nil end
+  return sess.lureEnd, sess.lureGone
+end
+
+-- Whether this character's last finished session had a lure on (see retireSession).
+function ns.LastSessionHadLure()
+  local key = ns.CharKey()
+  local db = ns.db
+  local c = key and db and db.chars and db.chars[key]
+  return c ~= nil and c.usedLure == true
 end
 
 -- Internal recorder: writes the catch, fires nothing. The loot handler batches many of
@@ -1040,9 +1103,9 @@ local lootProcessed = false
 
 local function processLoot(nativeAutoLoot)
   if lootProcessed then return end
-  -- IsFishingLoot() is the primary gate where available; the channel-state heuristic
-  -- stays as a fallback (and covers loot arriving within ~1s of the channel ending).
-  if not ((IsFishingLoot and IsFishingLoot())
+  -- IsFishingLoot() is the primary gate; the channel-state heuristic stays as a
+  -- fallback (and covers loot arriving within ~1s of the channel ending).
+  if not (IsFishingLoot()
       or ns.fishingActive
       or (ns.lastFishing and GetTime() - ns.lastFishing <= 1.0)) then
     return
@@ -1074,7 +1137,7 @@ local function processLoot(nativeAutoLoot)
   local minValueCopper = valueOn and ((s.alertValueGold or 100) * 10000) or nil
   local priceCache = valueOn and {} or nil  -- per-window; false = "no price" sentinel
   local alerts, alertByID
-  local n = GetNumLootItems and GetNumLootItems() or 0
+  local n = GetNumLootItems()
   local recorded = 0
   for i = n, 1, -1 do
     local link = GetLootSlotLink(i)  -- nil for money slots
@@ -1154,10 +1217,14 @@ local function restoreSession(key)
   end
   -- Skill gain: a number of points above zero, or it is dropped.
   if type(snap.skillGain) ~= "number" or snap.skillGain <= 0 then snap.skillGain = nil end
+  -- The lure: the second it is due to end, and the mark that it is gone, or neither.
+  if type(snap.lureEnd) ~= "number" then snap.lureEnd = nil end
+  if snap.lureGone ~= true then snap.lureGone = nil end
   snap.lastCastAt = nil
   local gap
-  if snap.lastCastEpoch and time then gap = time() - snap.lastCastEpoch end
+  if snap.lastCastEpoch then gap = time() - snap.lastCastEpoch end
   if sessionEnded(gap, nil) then
+    retireSession(key, snap)
     c.session = nil  -- the break outlived the session; a fresh one starts at the next cast
     return
   end
@@ -1182,7 +1249,7 @@ function prepareKey(key)
   if first then
     local chars = db.chars
     local old = chars and chars[first]
-    local guid = UnitGUID and UnitGUID("player")
+    local guid = UnitGUID("player")
     if type(old) == "table" and chars[key] == nil
         and guid ~= nil and not isSecret(guid) and old.guid == guid then
       chars[key], chars[first] = old, nil
@@ -1226,7 +1293,7 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)  -- arg3 = spellID (spe
       else
         migrate(db)
         db.chars = db.chars or {}
-        db.addonVersion = C_AddOns and C_AddOns.GetAddOnMetadata(addonName, "Version") or nil
+        db.addonVersion = C_AddOns.GetAddOnMetadata(addonName, "Version")
       end
       ns.db = db
       if ns.InitSettings then ns.InitSettings(db) end
@@ -1251,7 +1318,10 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)  -- arg3 = spellID (spe
         -- Before the cast is recorded: that is where a session can end, and a skill
         -- point from the last catch belongs to the session it was earned in.
         if ns.NoteSkillCast then ns.NoteSkillCast() end
-        ns.RecordCast()
+        local isNew, resumed = ns.RecordCast()
+        -- After it: a lure belongs to the session the cast is in, and a cast that starts
+        -- or resumes fishing is when a missing lure is worth a reminder.
+        if ns.NoteLureCast then ns.NoteLureCast(isNew, resumed) end
         ns.FireFishingStart()
       end
     end
