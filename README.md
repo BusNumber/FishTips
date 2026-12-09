@@ -10,7 +10,7 @@ you fish. For Retail and WoW: Forever.
 
 ```
 Fish & Tips — this session                  78 casts · 284 catches/hr
-  Voidstorm — Oceanic Vortex
+  Voidstorm — Den of Predaxas
   Midnight Fishing 285 (+28) / 300  Lure 8m    ▲ 3
     🐟 Hollow Grouper ........ 23 (32%)   ▲ Pike 81.2
     🐟 Shimmersiren .......... 18 (25%)   Trophy
@@ -56,8 +56,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
   break.
 - **Gold values with Auctionator.** Fish to sell? Each fish shows what your stack is
   worth at auction, and the footer keeps a running session total with your gold per
-  hour, so you can tell whether a pool is worth staying at. When a session ends, a chat
-  line tells you what the outing was worth.
+  hour, so you can tell whether a pool is worth staying at. You can sort the list by
+  value, to keep the fish that earn the most on top. When a session ends, a chat line
+  tells you what the outing was worth.
 - **Catch alerts.** Land something rare or better and you get a short sound and a
   clickable chat line. You can also set a gold amount and be alerted for any fish worth
   that much, since the best sellers aren't always rare. The first time you ever catch a
@@ -124,6 +125,7 @@ too:
 | `/ft skill untilmaxed\|always\|off` | Your fishing skill in the window: until it is maxed, always, or never |
 | `/ft lure auto\|always\|off` | Lure reminders: when you use lures, always, or never |
 | `/ft auc on\|off` | Auctionator gold values |
+| `/ft valuesort on\|off` | Sort the session list by value instead of by count (needs Auctionator) |
 
 ## Plays by the rules
 

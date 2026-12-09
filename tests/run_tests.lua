@@ -1521,13 +1521,16 @@ test("english_slash_output_exact", function()
   expect("lure on", "lure: auto | always | off  (currently always)")
   expect("auc off", "auctionator prices off.")
   expect("auc", "auc: on | off  (currently off)")
+  expect("valuesort", "valuesort: on | off  (currently off)")
+  expect("valuesort on", "sort by value on.")
+  expect("valuesort", "valuesort: on | off  (currently on)")
   expect("theme classic", "theme set to classic.")
   expect("theme", "theme: classic | modern | blend")
   expect("bogus", "commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  "
     .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
     .. "alerts value on|off|<gold>  |  alerts lure on|off  |  alerts rank on|off  |  score on|off  |  "
     .. "junk on|off  |  junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  "
-    .. "lure auto|always|off  |  auc on|off  |  demo on|off")
+    .. "lure auto|always|off  |  auc on|off  |  valuesort on|off  |  demo on|off")
 end)
 
 test("options_panel_registers_cleanly", function()
@@ -1535,7 +1538,7 @@ test("options_panel_registers_cleanly", function()
   local panel = S.panel
   assertTrue(panel.registered, "the category was registered")
   assertEq(panel.categoryName, "Fish & Tips", "the brand names the category")
-  assertEq(#panel.controls, 23, "every option is registered")
+  assertEq(#panel.controls, 24, "every option is registered")
   for _, c in ipairs(panel.controls) do
     assertTrue(type(c.name) == "string" and c.name ~= "", c.key .. " has a label")
     assertTrue(type(c.tooltip) == "string" and c.tooltip ~= "", c.key .. " has a tooltip")
@@ -1562,6 +1565,7 @@ test("options_panel_registers_cleanly", function()
     sessionIdleMinutes = "sessionEnd", sessionGraceMinutes = "sessionPause",
     autoHide = "sessionPause", sortJunkLast = "includeJunk", rankSound = "anglinScore",
     lureReminders = "fishingSkill", lureSound = "fishingSkill",
+    sortByValue = "auctionatorPrices",
   }
   for _, c in ipairs(panel.controls) do
     assertEq(c.parent and c.parent.key or nil, nesting[c.key], c.key .. " nesting")
@@ -1894,6 +1898,7 @@ test("locale_translation_reaches_every_displayed_string", function()
   reply("lure always", "always")
   reply("alerts lure off", "off")
   reply("auc off", "off")
+  reply("valuesort on", "on")
   reply("theme classic", "classic")
 
   -- ---- session summaries: singular and plural nouns, without and with a gold value
@@ -1920,6 +1925,16 @@ test("locale_translation_reaches_every_displayed_string", function()
   local _, S3 = world({ version = 99, chars = {} })
   assertEq(S3.printed[1], PREFIX .. P.CHAT_NEWER_DATA:format(99, 1))
   assertNoEnglish(S3.printed[1], "newer-data warning")
+
+  -- ---- the report line for a fishing spell the addon doesn't know. The spell's name is
+  -- the game's own text.
+  local _, S6 = world()
+  S6.isFishingLoot = true
+  S6.spellNames[424242] = "Angelzauber"
+  S6.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 424242)
+  catchFish(S6, 111, 1, 1)
+  assertEq(S6.printed[1], PREFIX .. P.CHAT_UNKNOWN_FISHING_SPELL:format("Angelzauber", 424242))
+  assertNoEnglish(S6.printed[1], "unknown-spell line", "Angelzauber")
 
   -- ---- the Anglin' Score: a fish's row label and tooltip lines, the total, the rank-up
   -- line and the report line. The rank word and the item link are the game's own text.
@@ -2188,10 +2203,10 @@ local DEFAULT_SETTINGS = {
   sessionEnd = "idle", sessionIdleMinutes = 30, sessionPause = true, sessionGraceMinutes = 5,
   autoHide = true, includeJunk = true, sortJunkLast = true, listIcons = true,
   fishingSkill = "untilmaxed", lureReminders = "auto", lureSound = true,
-  auctionatorPrices = true, priceDetail = "gold", autoOpen = "full", demo = false,
+  auctionatorPrices = true, sortByValue = false, priceDetail = "gold", autoOpen = "full", demo = false,
   uiShown = false, uiCollapsed = false,
   -- Every option is new to this player, so the ones a NEW label is for count as seen.
-  seenOptions = { lureReminders = true, lureSound = true },
+  seenOptions = { lureReminders = true, lureSound = true, sortByValue = true },
 }
 
 -- What storedDataAfterOuting leaves for the character: the lifetime history of all
@@ -2403,7 +2418,7 @@ test("demo_backs_the_read_seams_and_never_the_store", function()
   assertEq(ns.GetSessionScope(), "Nariel-Silvermoon")
   assertEq(ns.SessionElapsed(), 900)
   assertSame(ns.GetCurrentLocation(),
-    { zone = "Voidstorm", subZone = "Oceanic Vortex", isSpecialPool = true, mapID = 2369 }, "demo location")
+    { zone = "Voidstorm", subZone = "Den of Predaxas", isSpecialPool = true, mapID = 2405 }, "demo location")
   assertEq(ns.GetTotals("Nariel-Silvermoon", "session").casts, 78)
   local rows = ns.GetSessionItems("Nariel-Silvermoon")
   assertEq(#rows, 7)
@@ -3050,6 +3065,41 @@ test("retail_fishing_matches_by_id_and_by_name", function()
   assertEq(ns2.GetTotals(ns2.CharKey(), "session").casts, 2, "7620 only names the spell; unnamed, it is not a match")
 end)
 
+-- ---- an Oceanic Vortex is fished with a spell of its own, under another name
+
+local VORTEX = 1224771
+
+test("retail_vortex_cast_is_a_fishing_cast", function()
+  local ns, S = loadAddon({ setup = function(st) st.spellNames[VORTEX] = "Void Hole Fishing" end })
+  local key = ns.CharKey()
+  local starts, pauses = 0, 0
+  ns.RegisterFishingStart(function() starts = starts + 1 end)
+  ns.RegisterSessionPause(function() pauses = pauses + 1 end)
+  local function vortexCast() S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, VORTEX) end
+  local function vortexStop() S.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", nil, VORTEX) end
+  vortexCast()
+  assertEq(ns.GetTotals(key, "session").casts, 1, "matched by its ID: the name is not Fishing's")
+  assertEq(starts, 1, "fishing has started")
+  assertEq(ns.IsSessionIdle(), false, "mid-channel")
+  catchFish(S, 111, 1)
+  vortexStop()
+  S.advance(60)
+  vortexCast()
+  local t = ns.GetTotals(key, "session")
+  assertEq(t.casts, 2)
+  assertEq(t.catches, 1)
+  assertEq(t.elapsed, 60, "the session clock runs from one vortex cast to the next")
+  assertEq(t.ratePerHour, 60, "so there is a rate")
+  assertEq(#S.printed, 0, "and nothing to report")
+  vortexStop()
+  S.advance(5 * 60)
+  assertEq(pauses, 1, "the channel's end arms the pause")
+  -- Like the other two IDs it needs no name: it matches while the client has loaded none.
+  local ns2, S2 = loadAddon({ setup = function(st) st.spellNames = {} end })
+  S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, VORTEX)
+  assertEq(ns2.GetTotals(ns2.CharKey(), "session").casts, 1)
+end)
+
 test("retail_price_detail_is_pinned_to_gold", function()
   for _, stored in ipairs({ "all", "goldsilver", "garbage", 5, false }) do
     local ns = loadAddon({ db = { version = 1, chars = {}, settings = { priceDetail = stored } } })
@@ -3427,7 +3477,7 @@ test("forever_slash_offers_no_score_commands", function()
     .. "session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  "
     .. "alerts value on|off|<gold>  |  alerts lure on|off  |  junk on|off  |  "
     .. "junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  lure auto|always|off  |  "
-    .. "auc on|off  |  demo on|off"
+    .. "auc on|off  |  valuesort on|off  |  demo on|off"
   local ALERTS = "alerts: on | off | rare | epic | value ... | lure ...  (currently on, rare; value off, 100g; lure sound on)"
   expect("bogus", USAGE)
   -- The score words are not commands there: each gets the usage line, which lists neither.
@@ -3452,7 +3502,7 @@ test("forever_options_panel_has_no_score_controls", function()
   local ns, S = loadForever({ setup = function(st) st.installSettingsPanel() end })
   local panel = S.panel
   assertTrue(panel.registered, "the category was registered")
-  assertEq(#panel.controls, 21, "every option but the two score ones")
+  assertEq(#panel.controls, 22, "every option but the two score ones")
   assertEq(panel.byKey.anglinScore, nil)
   assertEq(panel.byKey.rankSound, nil)
   assertEq(panel.byKey.fishingSkill.kind, "dropdown", "the skill line is offered in both games")
@@ -3466,6 +3516,7 @@ test("forever_options_panel_has_no_score_controls", function()
     sessionIdleMinutes = "sessionEnd", sessionGraceMinutes = "sessionPause",
     autoHide = "sessionPause", sortJunkLast = "includeJunk",
     lureReminders = "fishingSkill", lureSound = "fishingSkill",
+    sortByValue = "auctionatorPrices",
   }
   for _, c in ipairs(panel.controls) do
     assertEq(c.parent and c.parent.key or nil, nesting[c.key], c.key .. " nesting")
@@ -3566,6 +3617,120 @@ test("forever_fishing_detected_by_name", function()
   S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 7732)
   S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, 2575)
   assertEq(ns2.GetTotals(FOREVER_OWN, "session").casts, 1)
+end)
+
+test("forever_vortex_id_is_matched_the_same", function()
+  -- The ID is compared and nothing is asked of the client about it, so the match is
+  -- the same in both games, whatever that game's data calls the spell.
+  local ns, S = loadForever({})
+  S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, VORTEX)
+  assertEq(ns.GetTotals(FOREVER_OWN, "session").casts, 1)
+  assertEq(ns.IsSessionIdle(), false, "mid-channel")
+  catchFish(S, 111, 1)
+  assertEq(ns.GetTotals(FOREVER_OWN, "session").catches, 1)
+  assertEq(#S.printed, 0, "nothing to report")
+end)
+
+-- ---- a fishing spell the addon doesn't know: the catch is kept, one line asks for a report
+
+local MYSTERY = 424242  -- a channel no rule recognizes as Fishing
+local UNKNOWN_SPELL_LINE = PREFIX
+  .. "this catch came from a fishing spell the addon doesn't know (Mystery Fishing, ID 424242), "
+  .. "so its cast wasn't counted. This shouldn't happen -- please report it so we can look into it."
+
+-- A world where the game calls the loot fishing loot, which is all that lets a window in
+-- when no recognized cast stands behind it.
+local function mysteryWorld(load)
+  local ns, S = load({ setup = function(st) st.spellNames[MYSTERY] = "Mystery Fishing" end })
+  S.isFishingLoot = true
+  return ns, S
+end
+local function mysteryCast(S) S.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, MYSTERY) end
+local function mysteryStop(S) S.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", nil, MYSTERY) end
+
+local function unknownSpellIsReportedOnce(load)
+  local ns, S = mysteryWorld(load)
+  local key = ns.CharKey()
+  mysteryCast(S)
+  catchFish(S, 111, 2)
+  local t = ns.GetTotals(key, "session")
+  assertEq(t.catches, 2, "the catch is recorded: the game calls it fishing loot")
+  assertEq(t.casts, 0, "the cast is not: nothing recognized it")
+  assertEq(#S.printed, 1)
+  assertEq(S.printed[1], UNKNOWN_SPELL_LINE)
+  mysteryStop(S)
+  mysteryCast(S)
+  catchFish(S, 111, 1)
+  assertEq(#S.printed, 1, "once per login")
+  assertEq(ns.GetTotals(key, "session").catches, 3, "and the catches go on being recorded")
+end
+
+test("retail_unknown_fishing_spell_is_reported_once", function()
+  unknownSpellIsReportedOnce(loadAddon)
+end)
+
+test("forever_unknown_fishing_spell_is_reported_once", function()
+  unknownSpellIsReportedOnce(loadForever)
+end)
+
+test("unknown_fishing_spell_report_needs_the_channel_and_the_loot_together", function()
+  -- The loot can arrive just after the channel's end, as it can for a recognized cast.
+  local _, S0 = mysteryWorld(loadAddon)
+  mysteryCast(S0); mysteryStop(S0)
+  S0.advance(0.5)
+  catchFish(S0, 111, 1)
+  assertEq(S0.printed[1], UNKNOWN_SPELL_LINE, "within the second the loot gate allows")
+  -- Longer after it, the channel has nothing to do with the loot.
+  local ns, S = mysteryWorld(loadAddon)
+  mysteryCast(S); mysteryStop(S)
+  S.advance(2)
+  catchFish(S, 111, 1)
+  assertEq(#S.printed, 0)
+  assertEq(ns.GetTotals(ns.CharKey(), "session").catches, 1, "the catch is still recorded")
+  -- Loot the game doesn't call fishing loot: not a catch, and nothing to say about it.
+  ns, S = mysteryWorld(loadAddon)
+  S.isFishingLoot = false
+  mysteryCast(S)
+  catchFish(S, 111, 1)
+  assertEq(#S.printed, 0, "a channel followed by some other loot")
+  assertEq(ns.GetTotals(ns.CharKey(), "session").catches, 0)
+end)
+
+test("a_recognized_cast_is_never_reported", function()
+  local ns, S = mysteryWorld(loadAddon)
+  cast(S)
+  catchFish(S, 111, 1)
+  assertEq(#S.printed, 0, "fishing loot behind a cast of ours")
+  -- It also ends whatever channel came before it: loot that arrives late, let in on the
+  -- game's word alone, is not pinned on that older channel.
+  mysteryCast(S); mysteryStop(S)
+  cast(S); stopChannel(S)
+  S.advance(2)
+  catchFish(S, 111, 1)
+  assertEq(#S.printed, 0)
+  assertEq(ns.GetTotals(ns.CharKey(), "session").catches, 2)
+end)
+
+test("unknown_fishing_spell_without_a_name_or_with_a_secret_id", function()
+  -- A spell the client has no name for is still reported, by its ID.
+  local _, S = loadAddon({})
+  S.isFishingLoot = true
+  mysteryCast(S)
+  catchFish(S, 111, 1)
+  assertEq(S.printed[1], PREFIX .. "this catch came from a fishing spell the addon doesn't know "
+    .. "(Unknown, ID 424242), so its cast wasn't counted. "
+    .. "This shouldn't happen -- please report it so we can look into it.")
+  -- An ID the client marks secret is treated as absent: there is nothing to report with.
+  local ns2, S2 = loadAddon({})
+  S2.isFishingLoot = true
+  local SECRET = {}
+  _G.issecretvalue = function(v) return v == SECRET end
+  S2.fire("UNIT_SPELLCAST_CHANNEL_START", "player", nil, SECRET)
+  catchFish(S2, 111, 1)
+  S2.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", nil, SECRET)
+  _G.issecretvalue = nil
+  assertEq(#S2.printed, 0)
+  assertEq(ns2.GetTotals(ns2.CharKey(), "session").catches, 1, "the catch is recorded all the same")
 end)
 
 -- ---- exactly what is stored there
@@ -5374,6 +5539,111 @@ test("forever_the_double_click_and_the_keybind_bind_the_cast_the_same_way", func
 end)
 
 -- ---------------------------------------------------------------------------
+-- Sort by value: the Session list ordered by what each stack is worth
+-- ---------------------------------------------------------------------------
+
+-- A session of four catches, the last a gray. By count: 901 (6), 902 (3), 903 (1), then
+-- the gray 904 (9), which sorts last. With GOLD_PRICES the stacks are worth 60g, 120g
+-- and 100g, and the gray has no price.
+local GOLD_PRICES = { [901] = 100000, [902] = 400000, [903] = 1000000 }
+
+local function valueSortWorld(load, fish, prices)
+  local ns, S = load({})
+  fish(S)
+  catchFish(S, 901, 6, 1)
+  catchFish(S, 902, 3, 1)
+  catchFish(S, 903, 1, 2)
+  catchFish(S, 904, 9, 0)
+  if prices ~= false then S.setPrices(prices or GOLD_PRICES) end
+  return ns, S
+end
+
+local function sessionOrder(ns)
+  local ids = {}
+  for i, it in ipairs(ns.GetSessionItems(ns.CharKey())) do ids[i] = it.itemID end
+  return ids
+end
+
+local function sessionListSortsByValue(load, fish, prices)
+  local ns = valueSortWorld(load, fish, prices)
+  assertSame(sessionOrder(ns), { 901, 902, 903, 904 }, "by count until it is asked for")
+  ns.GetSettings().sortByValue = true
+  assertSame(sessionOrder(ns), { 902, 903, 901, 904 }, "by the stack's value, the gray still last")
+  -- The Lifetime list shows no prices and is never ordered by them.
+  local loc = ns.GetCurrentLocation()
+  local ids = {}
+  for i, it in ipairs(ns.GetLocationItems(ns.CharKey(), "lifetime", loc.zone, loc.subZone)) do
+    ids[i] = it.itemID
+  end
+  assertSame(ids, { 901, 902, 903, 904 }, "the Lifetime list stays by count")
+  ns.GetSettings().sortByValue = false
+  assertSame(sessionOrder(ns), { 901, 902, 903, 904 }, "and off restores the order by count")
+end
+
+test("session_list_sorts_by_value", function()
+  sessionListSortsByValue(loadAddon, cast)
+end)
+
+test("forever_session_list_sorts_by_value", function()
+  -- Prices there are in silver and copper: stacks worth 9s, 12s 60c and 11s.
+  sessionListSortsByValue(loadForever, castForever, { [901] = 150, [902] = 420, [903] = 1100 })
+end)
+
+test("value_sort_puts_unpriced_rows_after_priced_and_ties_go_by_count", function()
+  local ns, S = valueSortWorld(loadAddon, cast, { [903] = 1000000 })
+  ns.GetSettings().sortByValue = true
+  assertSame(sessionOrder(ns), { 903, 901, 902, 904 }, "the priced row, then the rest by count")
+  S.setPrices({ [901] = 100000, [902] = 200000 })  -- both stacks worth 60g
+  assertSame(sessionOrder(ns), { 901, 902, 903, 904 }, "equal value: the larger count first")
+  S.setPrices({})  -- Auctionator knows none of them
+  assertSame(sessionOrder(ns), { 901, 902, 903, 904 }, "no price at all is the order by count")
+end)
+
+test("value_sort_keeps_junk_last_while_that_is_on", function()
+  -- A gray with a price, worth more than everything else.
+  local prices = { [901] = 100000, [902] = 400000, [903] = 1000000, [904] = 5000000 }
+  local ns = valueSortWorld(loadAddon, cast, prices)
+  ns.GetSettings().sortByValue = true
+  assertSame(sessionOrder(ns), { 902, 903, 901, 904 }, "junk-last groups first, value orders within")
+  ns.GetSettings().sortJunkLast = false
+  assertSame(sessionOrder(ns), { 904, 902, 903, 901 }, "without it the gray takes its place by value")
+  ns.GetSettings().includeJunk = false
+  assertSame(sessionOrder(ns), { 902, 903, 901 }, "and a hidden gray is not in the list at all")
+end)
+
+test("value_sort_follows_the_price_overlay", function()
+  -- Ordered by a number that isn't on screen the list would look shuffled, so the sort
+  -- applies only while the prices show.
+  local ns = valueSortWorld(loadAddon, cast)
+  ns.GetSettings().sortByValue = true
+  ns.GetSettings().auctionatorPrices = false
+  assertSame(sessionOrder(ns), { 901, 902, 903, 904 }, "prices hidden: by count")
+  ns.GetSettings().auctionatorPrices = true
+  assertSame(sessionOrder(ns), { 902, 903, 901, 904 })
+  local ns2 = valueSortWorld(loadAddon, cast, false)  -- no Auctionator
+  ns2.GetSettings().sortByValue = true
+  assertSame(sessionOrder(ns2), { 901, 902, 903, 904 }, "no Auctionator: by count")
+end)
+
+test("value_sort_setting_sanitized_and_slash_toggle", function()
+  local ns = loadAddon({ db = { version = 1, chars = {}, settings = { sortByValue = "garbage" } } })
+  assertEq(ns.GetSettings().sortByValue, false, "type garbage falls back to the default")
+  local ns2 = loadAddon({ db = { version = 1, chars = {}, settings = { sortByValue = true } } })
+  assertEq(ns2.GetSettings().sortByValue, true, "a saved choice survives")
+  local ns3 = valueSortWorld(loadAddon, cast)
+  local refreshes = 0
+  ns3.RegisterRefresh(function() refreshes = refreshes + 1 end)
+  _G.SlashCmdList["FISHTIPS"]("valuesort on")
+  assertEq(ns3.GetSettings().sortByValue, true, "slash on writes the setting")
+  assertEq(refreshes, 1, "one refresh per toggle")
+  assertEq(sessionOrder(ns3)[1], 902)
+  _G.SlashCmdList["FISHTIPS"]("valuesort off")
+  assertEq(ns3.GetSettings().sortByValue, false)
+  assertEq(refreshes, 2)
+  assertEq(sessionOrder(ns3)[1], 901)
+end)
+
+-- ---------------------------------------------------------------------------
 -- The options panel in every world
 -- ---------------------------------------------------------------------------
 
@@ -5395,13 +5665,23 @@ local function auctionatorOptionsFollowAuctionator(load)
   end
   ns.GetSettings().valueAlerts = true
   assertEq(usable(S, "alertValueGold"), false, "and so is the threshold, whatever its checkbox says")
+  assertEq(ns.GetSettings().auctionatorPrices, true)
+  assertEq(usable(S, "sortByValue"), false, "and the value sort, with the prices set to show")
   assertEq(usable(S, "autoLoot"), true, "a control that needs nothing is not")
   S.setPrices({})  -- Auctionator is there
   assertEq(usable(S, "auctionatorPrices"), true)
   assertEq(usable(S, "valueAlerts"), true)
   assertEq(usable(S, "alertValueGold"), true)
+  assertEq(usable(S, "sortByValue"), true)
   ns.GetSettings().valueAlerts = false
   assertEq(usable(S, "alertValueGold"), false, "the threshold still follows its checkbox")
+  ns.GetSettings().auctionatorPrices = false
+  assertEq(usable(S, "sortByValue"), false, "and the sort follows the prices it sorts by")
+  -- Changed in the panel, the sort repaints the window.
+  local repaints = 0
+  ns.RegisterRefresh(function() repaints = repaints + 1 end)
+  S.panel.callbacks["FishTips_sortByValue"]()
+  assertEq(repaints, 1)
 end
 
 test("options_that_need_auctionator_are_grayed_out_without_it", function()
@@ -5467,8 +5747,9 @@ test("new_options_carry_the_new_label_for_a_player_who_updates", function()
     local ns, S = load({ db = db })
     assertEq(isNew(S, "lureReminders"), true, "an option this release adds")
     assertEq(isNew(S, "lureSound"), true)
+    assertEq(isNew(S, "sortByValue"), true)
     for _, c in ipairs(S.panel.controls) do
-      if c.key ~= "lureReminders" and c.key ~= "lureSound" then
+      if c.key ~= "lureReminders" and c.key ~= "lureSound" and c.key ~= "sortByValue" then
         assertEq(c:IsNewTagShown(), false, c.key .. " is not new")
       end
     end
@@ -5495,11 +5776,12 @@ test("a_first_install_has_no_new_labels", function()
     for _, c in ipairs(S.panel.controls) do
       assertEq(c:IsNewTagShown(), false, c.key .. ": every option is new to this player, so none is marked")
     end
-    assertSame(ns.GetSettings().seenOptions, { lureReminders = true, lureSound = true },
+    assertSame(ns.GetSettings().seenOptions, { lureReminders = true, lureSound = true, sortByValue = true },
       "recorded as seen, so the next login marks none either")
     S = nextSession(load, _G.FishTipsDB)
     assertEq(isNew(S, "lureReminders"), false)
     assertEq(isNew(S, "lureSound"), false)
+    assertEq(isNew(S, "sortByValue"), false)
   end
   check(loadAddon)
   check(loadForever)

@@ -4,7 +4,7 @@ worth, live, while you're still standing in the pool.
 
 ```
 Fish & Tips — this session                  78 casts · 284 catches/hr
-  Voidstorm — Oceanic Vortex
+  Voidstorm — Den of Predaxas
   Midnight Fishing 285 (+28) / 300  Lure 8m    ▲ 3
     🐟 Hollow Grouper ........ 23 (32%)   ▲ Pike 81.2
     🐟 Shimmersiren .......... 18 (25%)   Trophy
@@ -41,8 +41,9 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
 - **Live session gold, with gold per hour.** Fish to sell? With Auctionator installed,
   every fish shows what your stack is worth at current auction prices, and the footer
   keeps a running session total with your gold per hour beside it, so you know whether
-  this pool is worth staying at. When a session ends, its summary line tells you what
-  the outing was worth. No alt-tabbing to a spreadsheet.
+  this pool is worth staying at. Sort the list by value and your best earners stay on
+  top. When a session ends, its summary line tells you what the outing was worth. No
+  alt-tabbing to a spreadsheet.
 - **Rare catch alerts.** Reel in something rare or better and you get a short fanfare
   and a clickable chat line. You fish by ear; it tells you when to look down. Raise
   the bar to epic-only or mute it in the options. The first fish of a kind you've
@@ -52,8 +53,7 @@ Fish & Tips — this session                  78 casts · 284 catches/hr
   in the chat line. Off until you turn it on; uses Auctionator prices.
 - **Cast your way.** A keybind, the classic double-right-click on the water, both, or
   off (the default). The double-click only counts on the world, so right-clicking
-  through your bags never casts. Pick a mode in the options; casting runs through
-  Blizzard's standard secure bindings.
+  through your spells or bags never casts.
 - **WoW: Forever too.** The same tracking, auto-loot, sessions and alerts.
 
 The stats window opens with `/ft` or from the minimap's addon drawer: left-click for

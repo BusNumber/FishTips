@@ -37,6 +37,7 @@ local DEFAULTS = {
   lureReminders = "auto",   -- who is told about a missing lure: "auto" (a player who uses lures) | "always" | "off" (read live by Skill.lua); needs fishingSkill
   lureSound = true,         -- play the lure sound with those reminders; needs lureReminders
   auctionatorPrices = true, -- show session gold values from Auctionator (only renders if it's installed)
+  sortByValue = false,      -- order the Session list by each stack's value, not its count; needs auctionatorPrices
   priceDetail = "gold",     -- price precision: "gold" | "goldsilver" | "all" (picker deferred; pinned to gold)
   autoOpen = "full",        -- on fishing start, show: "off" | "full" (window) | "collapsed" (strip)
   demo = false,             -- dev: back the seams with the demo dataset
@@ -110,6 +111,7 @@ local function applyDefaults(s)
   end
   if type(s.lureSound) ~= "boolean" then s.lureSound = DEFAULTS.lureSound end
   if type(s.auctionatorPrices) ~= "boolean" then s.auctionatorPrices = DEFAULTS.auctionatorPrices end
+  if type(s.sortByValue) ~= "boolean" then s.sortByValue = DEFAULTS.sortByValue end
   -- The precision picker isn't shipped yet (its options control is hidden), so everyone is
   -- pinned to the game's own precision for now: whole gold, or down to the copper where
   -- a fish sells for silver. Restore the validation clamp below when the dropdown is
@@ -419,6 +421,18 @@ function RegisterPanel()
   Settings.SetOnValueChangedCallback(addonName .. "_auctionatorPrices", function()
     if ns.FireRefresh then ns.FireRefresh() end
   end)
+  -- Order the Session list by value. A real dependency on the overlay above: with prices
+  -- hidden, or with Auctionator missing, no number on screen would explain the order, and
+  -- Core then keeps the order by count. So it nests there and grays out in both cases.
+  local valueSortInit = Settings.CreateCheckbox(category, Register("sortByValue", L.OPT_SORT_VALUE),
+    L.OPT_SORT_VALUE_TIP)
+  valueSortInit:SetParentInitializer(pricesInit, function()
+    return settings.auctionatorPrices and ns.HasAuctionator()
+  end)
+  MarkNew(valueSortInit, "sortByValue")
+  Settings.SetOnValueChangedCallback(addonName .. "_sortByValue", function()
+    if ns.FireRefresh then ns.FireRefresh() end
+  end)
   -- Price-precision picker (priceDetail) is deferred: the setting + goldStr branching exist, but
   -- the dropdown is intentionally not registered yet, so priceDetail stays pinned to "gold".
   -- (Demo data is a dev-only affordance, reachable via `/ft demo`; intentionally not surfaced here.)
@@ -629,6 +643,14 @@ SlashCmdList["FISHTIPS"] = function(msg)
     else
       say("auc: on | off  (currently " .. (settings.auctionatorPrices and "on" or "off") .. ")")
     end
+  elseif cmd == "valuesort" then
+    if rest == "on" or rest == "off" then
+      settings.sortByValue = (rest == "on")
+      if ns.FireRefresh then ns.FireRefresh() end
+      say(L.CHAT_SET_VALUE_SORT:format(rest))
+    else
+      say("valuesort: on | off  (currently " .. (settings.sortByValue and "on" or "off") .. ")")
+    end
   elseif cmd == "castdebug" then
     ns.castDebug = not ns.castDebug
     say("cast debug " .. (ns.castDebug and "on." or "off."))
@@ -668,6 +690,6 @@ SlashCmdList["FISHTIPS"] = function(msg)
   else
     say("commands: /ft  (toggle)  |  config  |  cast off|doubleclick|key|both  |  session manual|idle|zone|zoneidle  |  autoloot on|off  |  alerts on|off|rare|epic  |  alerts value on|off|<gold>  |  alerts lure on|off  |  "
       .. (hasScore and "alerts rank on|off  |  score on|off  |  " or "")
-      .. "junk on|off  |  junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  lure auto|always|off  |  auc on|off  |  demo on|off")
+      .. "junk on|off  |  junksort on|off  |  icons on|off  |  skill untilmaxed|always|off  |  lure auto|always|off  |  auc on|off  |  valuesort on|off  |  demo on|off")
   end
 end

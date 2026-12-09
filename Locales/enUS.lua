@@ -127,6 +127,11 @@ L["CHAT_NO_LURE"]  = "you're fishing without a lure."
 -- made sense of. A should-never-happen case (the game's text changed shape), hence the report.
 L["CHAT_SCORE_UNREADABLE"] = "couldn't read a fish's Anglin' Score from the Fishing Journal. This shouldn't happen -- please report it so we can look into it."
 
+-- Printed once per login when a catch followed a cast the addon didn't recognize as fishing:
+-- the game has a fishing spell it doesn't know. %s is the spell's name (the game's own
+-- text), %d its ID. A should-never-happen case, hence the report.
+L["CHAT_UNKNOWN_FISHING_SPELL"] = "this catch came from a fishing spell the addon doesn't know (%s, ID %d), so its cast wasn't counted. This shouldn't happen -- please report it so we can look into it."
+
 -- Printed once per login, the first time the window is closed mid-fishing.
 L["CHAT_AUTO_OPEN_HINT"] = "Stats window hidden -- it won't auto-open again until after your next fishing break. /ft or the minimap addon drawer reopens it anytime."
 
@@ -156,6 +161,7 @@ L["CHAT_SET_SKILL"]         = "fishing skill: %s."
 L["CHAT_SET_LURE"]          = "lure reminders: %s."
 L["CHAT_SET_LURE_SOUND"]    = "lure sound %s."
 L["CHAT_SET_PRICES"]        = "auctionator prices %s."
+L["CHAT_SET_VALUE_SORT"]    = "sort by value %s."
 L["CHAT_SET_THEME"]         = "theme set to %s."
 
 -- ---------------------------------------------------------------------------
@@ -251,6 +257,8 @@ L["OPT_LURE_SOUND"]        = "Play a sound with lure reminders"
 L["OPT_LURE_SOUND_TIP"]    = "Play a short sound with each lure reminder, so it reaches you when you aren't watching chat."
 L["OPT_PRICES"]            = "Show Auctionator prices"
 L["OPT_PRICES_TIP"]        = "Show estimated gold value (from Auctionator) for the current session. Requires the Auctionator addon."
+L["OPT_SORT_VALUE"]        = "Sort catches by value"
+L["OPT_SORT_VALUE_TIP"]    = "List the session's catches by what each stack is worth, most valuable first, instead of by how many you caught."
 
 -- Panel footer. %s is the support link, then the addon's version number.
 L["FOOTER_DONATE"]  = "Enjoying the addon? Buy me a coffee: %s"

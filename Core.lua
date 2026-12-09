@@ -472,15 +472,46 @@ local function resolveItem(m)
   return m
 end
 
+-- Display-time ordering of the Session list: by what each stack is worth, when the
+-- sortByValue setting asks for it. It follows the price overlay (PricingActive): ordered
+-- by a number that isn't on screen, the list would only look shuffled. Nil-settings-safe,
+-- default off.
+local function valueSorted()
+  local s = ns.GetSettings and ns.GetSettings()
+  return s ~= nil and s.sortByValue == true and ns.PricingActive()
+end
+
 -- One sort for both item seams (same one-place doctrine as sumItems). Count-desc;
 -- with sortJunkLast on, quality-0 rows group below every non-junk row, count-desc
 -- within each group. Display-time only -- nothing in the write path changes.
-local function sortItems(list)
+--
+-- byValue (the Session list; see valueSorted) orders within those groups by the stack's
+-- value instead: unit price x the row's count, the number the row shows. Rows with no
+-- price follow the priced ones, and the count breaks every tie. Each row is priced
+-- once, before the sort, not once per comparison.
+local function sortItems(list, byValue)
   local junkLast = junkSortedLast()
+  local worth
+  if byValue then
+    worth = {}
+    for i = 1, #list do
+      local it = list[i]
+      local unit = ns.GetItemPrice(it.itemID)
+      if unit then worth[it] = unit * it.count end
+    end
+  end
   table.sort(list, function(a, b)
     if junkLast then
       local aj, bj = a.quality == 0, b.quality == 0
       if aj ~= bj then return bj end
+    end
+    if worth then
+      local av, bv = worth[a], worth[b]
+      if av ~= bv then
+        if av == nil then return false end
+        if bv == nil then return true end
+        return av > bv
+      end
     end
     return a.count > b.count
   end)
@@ -515,7 +546,8 @@ function ns.GetLocationItems(scope, mode, zone, sub)
 end
 
 -- Whole-session catch list: everything recorded this session, across all zones/subs,
--- merged by itemID (sortItems order, same row shape as GetLocationItems). The Session view
+-- merged by itemID (sortItems order, by value when that is asked for; same row shape as
+-- GetLocationItems, which shows no prices and is never ordered by them). The Session view
 -- renders this -- a pool-hunter's list must not empty out when they fly to the next
 -- pool; location filtering stays a Lifetime-view concern.
 function ns.GetSessionItems(scope)
@@ -570,7 +602,7 @@ function ns.GetSessionItems(scope)
     m.isNew = m.count == (lifeCounts[itemID] or 0)
     list[#list + 1] = resolveItem(m)
   end
-  sortItems(list)
+  sortItems(list, valueSorted())
   return list
 end
 
@@ -695,14 +727,14 @@ end
 ns.demo = {
   sessionElapsed = 900,
   currentKey = "Nariel-Silvermoon",
-  location = { zone = "Voidstorm", subZone = "Oceanic Vortex", isSpecialPool = true, mapID = 2369 },
+  location = { zone = "Voidstorm", subZone = "Den of Predaxas", isSpecialPool = true, mapID = 2405 },
   chars = {
     ["Nariel-Silvermoon"] = {
       display = "Nariel",
       lifetime = {
         casts = 4127,
         zones = {
-          ["Voidstorm"] = { subs = { ["Oceanic Vortex"] = { items = {
+          ["Voidstorm"] = { subs = { ["Den of Predaxas"] = { items = {
             [238378] = { name = "Shimmersiren",      quality = 2, count = 421 },
             [238366] = { name = "Lynxfish",          quality = 1, count = 388 },
             [990001] = { name = "Tangled Fishing Line", quality = 0, count = 350 },
@@ -726,7 +758,7 @@ ns.demo = {
       session = {
         casts = 78,
         zones = {
-          ["Voidstorm"] = { subs = { ["Oceanic Vortex"] = { items = {
+          ["Voidstorm"] = { subs = { ["Den of Predaxas"] = { items = {
             [990001] = { name = "Tangled Fishing Line", quality = 0, count = 44 },
             [238366] = { name = "Lynxfish",          quality = 1, count = 31 },
             [238378] = { name = "Shimmersiren",      quality = 2, count = 23 },
@@ -743,7 +775,7 @@ ns.demo = {
       lifetime = {
         casts = 470,
         zones = {
-          ["Voidstorm"] = { subs = { ["Oceanic Vortex"] = { items = {
+          ["Voidstorm"] = { subs = { ["Den of Predaxas"] = { items = {
             [238378] = { name = "Shimmersiren", quality = 2, count = 140 },
             [238366] = { name = "Lynxfish",     quality = 1, count = 96 },
           } } } },
@@ -771,9 +803,14 @@ ns.demo = {
 -- 7731, 7732, 18248), all carrying the one name, so there the name comparison is what
 -- recognizes a cast, and 7620 is what supplies the name. /ft castdebug prints the ID a
 -- real cast uses.
+--
+-- Voidstorm's Oceanic Vortexes are fished with a spell of their own, "Void Hole Fishing".
+-- It is a channel like the other and ends in fishing loot, but it carries another name,
+-- so only its ID can match it.
 local FISHING_SPELL_ID = 131476    -- the spell the player casts (Retail)
 local FISHING_CHANNEL_ID = 131474  -- triggered channel; also matched for detection (Retail)
 local FISHING_BASE_ID = 7620       -- classic base "Fishing" skill, in both games; most reliable name source
+local VORTEX_FISHING_ID = 1224771  -- the channel of a cast into an Oceanic Vortex (Retail)
 
 -- The localized Fishing name -- the ONE resolver for both detection (here) and the cast
 -- (Casting.lua override-binds the key to cast by this name, like `/cast Fishing`).
@@ -797,7 +834,10 @@ end
 
 local function isFishingSpell(spellID)
   if not spellID then return false end
-  if spellID == FISHING_SPELL_ID or spellID == FISHING_CHANNEL_ID then return true end
+  if spellID == FISHING_SPELL_ID or spellID == FISHING_CHANNEL_ID
+      or spellID == VORTEX_FISHING_ID then
+    return true
+  end
   local name = spellNameByID(spellID)
   return name ~= nil and name == ns.FishingSpellName()
 end
@@ -1101,15 +1141,28 @@ end
 -- hardware event -- so no secure button is needed.
 local lootProcessed = false
 
+-- The player's last channel that was NOT recognized as Fishing: its spell ID, and when
+-- it ended (nil while it runs). The event handler keeps both, and a recognized cast
+-- clears them. Fishing loot that follows such a channel means the game has a fishing
+-- spell this addon doesn't know, as the Oceanic Vortex's once was: the catch is
+-- recorded all the same, the cast was never counted, and one line per login says so.
+local otherChannel, otherChannelStop
+local unknownSpellReported = false
+
+local function reportUnknownSpell()
+  if unknownSpellReported or not otherChannel then return end
+  -- The same second the loot gate allows a recognized channel.
+  if otherChannelStop and GetTime() - otherChannelStop > 1.0 then return end
+  unknownSpellReported = true
+  ns.Say(ns.L.CHAT_UNKNOWN_FISHING_SPELL:format(spellNameByID(otherChannel) or UNKNOWN, otherChannel))
+end
+
 local function processLoot(nativeAutoLoot)
   if lootProcessed then return end
   -- IsFishingLoot() is the primary gate; the channel-state heuristic stays as a
   -- fallback (and covers loot arriving within ~1s of the channel ending).
-  if not (IsFishingLoot()
-      or ns.fishingActive
-      or (ns.lastFishing and GetTime() - ns.lastFishing <= 1.0)) then
-    return
-  end
+  local castKnown = ns.fishingActive or (ns.lastFishing and GetTime() - ns.lastFishing <= 1.0)
+  if not (IsFishingLoot() or castKnown) then return end
   lootProcessed = true
   local s = ns.GetSettings and ns.GetSettings()
   -- autoLoot default-on; nil settings => default behavior. Skip our pass when the client
@@ -1176,6 +1229,8 @@ local function processLoot(nativeAutoLoot)
   end
   if recorded > 0 then ns.FireRefresh() end
   if alerts then ns.FireCatchAlert(alerts) end  -- record first, announce second
+  -- Only the game's own word let this window in: no cast of ours stands behind it.
+  if not castKnown then reportUnknownSpell() end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1310,6 +1365,7 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)  -- arg3 = spellID (spe
         print(("|cffffd36eFish & Tips|r: CHANNEL_START id=%s name=%s match=%s"):format(
           tostring(arg3), tostring(spellNameByID(arg3)), tostring(isFishingSpell(arg3))))
       end
+      otherChannel, otherChannelStop = nil, nil  -- whatever channel came before is over
       if isFishingSpell(arg3) then  -- arg3 = spellID
         ns.fishingActive = true
         ns.lastFishing = GetTime()
@@ -1323,13 +1379,21 @@ f:SetScript("OnEvent", function(_, event, arg1, _, arg3)  -- arg3 = spellID (spe
         -- or resumes fishing is when a missing lure is worth a reminder.
         if ns.NoteLureCast then ns.NoteLureCast(isNew, resumed) end
         ns.FireFishingStart()
+      elseif not isSecret(arg3) and arg3 ~= nil then
+        -- Some other channel: kept in case fishing loot follows it (reportUnknownSpell).
+        -- A spell ID the client marks secret is treated as absent.
+        otherChannel = arg3
       end
     end
   elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
-    if arg1 == "player" and isFishingSpell(arg3) then
-      ns.fishingActive = false
-      ns.lastFishing = GetTime()
-      armPauseTimer()  -- fires the session-pause notifier if no new cast lands within the grace
+    if arg1 == "player" then
+      if isFishingSpell(arg3) then
+        ns.fishingActive = false
+        ns.lastFishing = GetTime()
+        armPauseTimer()  -- fires the session-pause notifier if no new cast lands within the grace
+      elseif otherChannel ~= nil and not isSecret(arg3) and arg3 == otherChannel then
+        otherChannelStop = GetTime()
+      end
     end
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_FAILED" then
     if arg1 == "player" and ns.castDebug then  -- dev probe: did our cast even reach the server?

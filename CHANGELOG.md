@@ -5,18 +5,23 @@ All notable changes to Fish & Tips are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.9.0] - UNRELEASED
+## [1.9.0] - 2026-12-08
 
 ### Added
 
 - **Lure timer and reminders.** The fishing skill line now shows how many minutes your
   lure has left, with reminders when it runs out, or when you start or resume fishing
   without one.
+- **Sort by value.** With Auctionator, the session's catch list can be ordered by what
+  each stack is worth, so the fish that earn the most sit on top. Turn on **Sort catches
+  by value** in settings, or use `/ft valuesort on`.
 - New options are marked **NEW** in the addon's settings after an update, so you can
   spot what was added.
 
 ### Fixed
 
+- Fixed an issue where fishing in Voidstorm's Oceanic Vortexes didn't count casts or
+  session time, so fish per hour and gold per hour stayed empty.
 - Fixed an issue where double-right-clicking on game UI elements would trigger fishing.
 - The options that require Auctionator are now grayed out when it isn't installed.
 

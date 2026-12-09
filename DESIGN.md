@@ -102,9 +102,9 @@ These hold across every feature. A change that breaks one needs a reason written
 - **Data and presentation are separate.** `Core.lua` owns the saved data and the game
   logic and exposes read-only `ns.Get*` seams. `UI.lua` renders only from those. New
   data sources go in the data layer, never in the UI.
-- **Filtering and ordering happen at display time, in one place.** The junk filter and
-  the junk-last sort live in the data layer's read seams, not in the write path and not
-  in the UI. The list and every total therefore always agree, and turning a filter off
+- **Filtering and ordering happen at display time, in one place.** The junk filter, the
+  junk-last sort and the order by value live in the data layer's read seams, not in the
+  write path and not in the UI. The list and every total therefore always agree, and turning a filter off
   restores everything it hid.
 - **Catch history is real user data.** There is no way to re-derive how many fish
   someone caught in a zone last month, so a schema change migrates the history and never
@@ -189,8 +189,10 @@ off they are dropped from the list and from every total (footer, rate, top zones
 they are still recorded, so turning it back on restores the history. Junk is quality 0;
 an item with no recorded quality counts as non-junk.
 
-With junk shown, `sortJunkLast` (default on) groups gray catches below every other row,
-count-descending within each group. Grays are often the most numerous and would
+With junk shown, `sortJunkLast` (default on) groups gray catches below every other row.
+Within each group the rows run by count, largest first, or by value where the price
+overlay's sort is on (see [Auctionator price overlay](#auctionator-price-overlay)).
+Grays are often the most numerous and would
 otherwise crowd real fish out of the six-row view. Its checkbox is nested under
 **Include junk items** and grays out with it, which is a truthful gray-out: with junk
 hidden there is nothing to order.
@@ -243,6 +245,23 @@ Decisions:
   the visible list.
 - Without Auctionator the checkbox is grayed out, and its tooltip states the
   requirement. [Options panel](#options-panel) says how.
+
+**Sort by value** (`sortByValue`, default off) orders the Session list by what each
+stack is worth, the number in its parentheses, for a player who fishes to sell and
+wants the earners on top.
+
+- **It follows the overlay.** The order applies only while the prices show. Ordered by
+  a number that isn't on screen, the list would only look shuffled. So its checkbox is
+  nested under **Show Auctionator prices** and grays out with it, and without
+  Auctionator.
+- **Session only,** like the prices themselves.
+- **A row with no price comes after the priced ones,** and the count orders those rows
+  and breaks every tie.
+- **Junk-last still groups first.** A gray with a price stays below the real catches
+  while that setting is on.
+- **The bar, the count and the share stay catches.** In value order the bars no longer
+  run from longest to shortest, but each row's bar still agrees with the numbers beside
+  it.
 
 ### Sessions
 
@@ -575,6 +594,7 @@ Contracts worth knowing:
   of the characters" can't be broken by a rendering path.
 - The junk filter and the junk-last sort are applied inside these seams, through one
   shared sum and one shared sort, so the two lists and every total can't drift apart.
+  The order by value is that same sort, asked for by the Session list alone.
 - `PricingActive` is the single gate the UI checks for the overlay. `GetItemPrice`
   depends only on Auctionator being present, which is what lets a value alert price a
   catch while the overlay is hidden. The options panel asks `ns.HasAuctionator()`, that
@@ -899,6 +919,18 @@ That resolves the spell the same way a `/cast Fishing` macro does.
   still registers.
 - Forever has neither ID. Its Fishing spells are the classic ranks (7620, 7731, 7732
   and 18248), all under the one name, so there the name is what recognizes a cast.
+- **An Oceanic Vortex has a spell of its own.** Voidstorm has next to no open water, and
+  its vortexes are fished with **1224771**, Void Hole Fishing. It is a channel as well
+  and ends in fishing loot, but it carries another name, so it is matched by its ID. A
+  vortex is a game object, and that spell is cast by clicking it: the Fishing key and
+  the double-click don't cast into one.
+- **A fishing spell the addon doesn't know still gives its catch.** The loot gate takes
+  the game's word for fishing loot (see [Loot events](#loot-events)), so the catch is
+  recorded. The cast is not: nothing recognized it, so the session clock, the rate,
+  auto-open and the pause never hear of it. When fishing loot follows a channel of the
+  player's that wasn't recognized, one chat line per login names the spell and its ID
+  and asks for a report. It can't be set off by other loot: the game has to call the
+  window fishing loot, and a recognized cast must not stand behind it.
 - The name comes from one resolver, `ns.FishingSpellName()`, shared with the cast. It
   asks `C_Spell.GetSpellName` for 7620, 131474 and 131476 in turn and remembers only a
   successful answer. The plain "Fishing" fallback is never remembered, so an unlucky
@@ -1033,8 +1065,9 @@ loads. The test stubs model a client without the legacy globals.
 object GUIDs. None of this touches loot, containers, CVars, zones or the cast, so the
 addon is unaffected. The only GUID it stores is the player's own, on a Forever entry
 filed under a first name alone (see [Saved data](#saved-data)). The Fishing Journal's
-texts, that GUID, what is read of the pole and the region of a mouse press go through a
-guard all the same: a value the client marks secret is treated as absent.
+texts, that GUID, what is read of the pole, the region of a mouse press and the ID of a
+channel that wasn't recognized go through a guard all the same: a value the client marks
+secret is treated as absent.
 
 ### Fishing Journal and the Anglin' Score
 
