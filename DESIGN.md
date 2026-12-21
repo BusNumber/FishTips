@@ -831,13 +831,14 @@ FishTipsDB = {
 ## WoW API notes
 
 Facts about the current API surface that explain why the code looks the way it does. The
-TOC lists Interface `120107` and `16001`, so one build serves Retail patch 12.1.7 and
-WoW: Forever.
+TOC lists Interface `120107`, `120200`, `16001` and `16002`, so one build serves Retail
+patches 12.1.7 and 12.2.0 and WoW: Forever patches 1.60.1 and 1.60.2.
 
 ### WoW: Forever
 
-Forever (client 1.60.1) is built on the Retail 12.1.5 codebase, and its API lists hold
-every function, event and template the addon uses.
+Forever is built on the Retail codebase: client 1.60.1 on 12.1.5's, while 1.60.2 has
+nearly the same API as 12.1.7. Both have every function, event and template the addon
+uses. What is new in Retail 12.2.0 is mostly in neither.
 
 - `WOW_PROJECT_ID` is 18 there and 1 on Retail. The constant for Forever's value,
   `WOW_PROJECT_CAMELOT`, is defined on that client only, so the test for it carries the
@@ -1096,14 +1097,24 @@ Warband-wide "player data elements" and has no function that reads one.
   exactly one word in a rank color reads as no rank. The six Cursed Oddities have neither
   line and are not scoring fish.
 - **The total** is in the same form in the entry "The Briny Best of 'Em" (spell
-  1303630). The Briny Best achievement (63510) has one criterion that counts the same
-  total in whole points; the dev command prints it as a cross-check.
-- **The text is empty until the client has loaded it**, and nothing announces that a
-  score changed. The addon asks for every entry once, lazily, at the first cast or the
-  first time a score is needed. For a fish just caught it asks again and re-reads when
-  the loot window closes, when achievement progress moves (`CRITERIA_UPDATE`, listened
-  to only while a fish is being watched), and at the next two casts. A loaded text is
-  announced by `SPELL_TEXT_UPDATE` or `SPELL_DATA_LOAD_RESULT`. No timer is involved.
+  1303630): the number after its one line with a colored label. The Briny Best
+  achievement (63510) has one criterion that counts the same total in whole points; the
+  dev command prints it as a cross-check.
+- **From 12.2.0 that entry also lists every fish's score,** a plain line per fish below
+  the total. The list is not read. It gives a score without a rank, under the fish's
+  name in the client's language, so each fish's own entry is still needed.
+- **Nothing announces that a score changed.** The addon reads every entry once, lazily,
+  at the first cast or the first time a score is needed. For a fish just caught it
+  reads again when the loot window closes, when achievement progress moves
+  (`CRITERIA_UPDATE`, listened to only while a fish is being watched), and at the next
+  two casts. No timer is involved.
+- **Every read first asks the client to load the text,** and the two Retail patches
+  answer differently. On 12.1.7 a text is empty until the client has loaded it, and one
+  that loads later is announced by `SPELL_TEXT_UPDATE` or `SPELL_DATA_LOAD_RESULT`. From
+  12.2.0 spell text is always loaded: `SPELL_TEXT_UPDATE` is never sent, and the request
+  is answered with `SPELL_DATA_LOAD_RESULT` before it returns. The reader's handler then
+  runs inside its own request, and the read that follows finds nothing new. Either
+  order ends in one update and one announcement.
 - **The list of entries can't be found at runtime.** The profession API only knows the
   journal's entries once the player has opened the journal, and an addon can't open it.
   `Score.lua` therefore ships a table of item ID to journal spell ID for the 28 scoring

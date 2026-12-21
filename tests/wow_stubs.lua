@@ -26,6 +26,7 @@ local function resetState()
   M.spellNames = { [7620] = "Fishing", [131474] = "Fishing", [131476] = "Fishing" }
   M.spellDescriptions = {} -- C_Spell.GetSpellDescription text by spell ID; absent reads as not loaded ("")
   M.spellRequests = {}     -- every spell ID passed to C_Spell.RequestLoadSpellData, in order
+  M.spellTextLoaded = false -- Retail 12.2.0's way with spell text; see M.retail122
   M.skillLines = {}        -- C_SkillInfo answer by skill line ID: { name=, rank=, modifier=, maxRank= }; absent reads as nil
   M.skillRequests = {}     -- every skill line ID asked for, in order
   M.inventory = {}         -- GetInventoryItemID("player", slot): the item equipped in a slot; absent reads as empty
@@ -207,6 +208,15 @@ function M.forever()
   M.spellNames = { [7620] = "Fishing", [7731] = "Fishing", [7732] = "Fishing", [18248] = "Fishing" }
 end
 
+-- Turns the freshly installed world into Retail 12.2.0, where spell text is always
+-- loaded. Asking for a load answers with SPELL_DATA_LOAD_RESULT before the call returns,
+-- so a listener's handler runs inside its own request, and SPELL_TEXT_UPDATE is never
+-- sent: a test in this world doesn't fire it. Call it from loadAddon's setup hook, like
+-- M.forever. install() undoes it, so the next test is on 12.1.7's model again.
+function M.retail122()
+  M.spellTextLoaded = true
+end
+
 -- The spell some owner has override-bound to `key`, or nil: what a press of that key
 -- would cast. Casting.lua keeps its two kinds of binding under separate owners, so a
 -- test can also ask how many owners hold the key.
@@ -266,11 +276,15 @@ function M.install()
   -- in-game -- the suite must prove the resolver never falls back to it.
   -- A description the client hasn't loaded reads as "" (never nil for a real spell), and
   -- asking for a load is only recorded: a test changes M.spellDescriptions and fires
-  -- SPELL_TEXT_UPDATE itself when it wants the text to arrive.
+  -- SPELL_TEXT_UPDATE itself when it wants the text to arrive. That is 12.1.7. In a
+  -- 12.2.0 world (M.retail122) the request is answered before it returns.
   _G.C_Spell = {
     GetSpellName = function(id) return M.spellNames[id] end,
     GetSpellDescription = function(id) return M.spellDescriptions[id] or "" end,
-    RequestLoadSpellData = function(id) M.spellRequests[#M.spellRequests + 1] = id end,
+    RequestLoadSpellData = function(id)
+      M.spellRequests[#M.spellRequests + 1] = id
+      if M.spellTextLoaded then M.fire("SPELL_DATA_LOAD_RESULT", id, true) end
+    end,
   }
   _G.GetSpellInfo = nil
   _G.issecretvalue = nil  -- a test that models secret values installs its own and must not leak it

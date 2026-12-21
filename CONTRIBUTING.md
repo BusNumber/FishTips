@@ -80,7 +80,9 @@ The suite loads every file the TOC lists except `UI.lua` (it reads the list from
 TOC) against small WoW API stubs in `tests/wow_stubs.lua`,
 then drives real game events through the addon's own handlers. Each test boots a fresh
 addon world: Retail by default, WoW: Forever when its setup hook calls `stubs.forever()`
-(the suite's `loadForever` helper does that and enters the world). It asserts the invariants
+(the suite's `loadForever` helper does that and enters the world). The Retail world
+loads spell text the way patch 12.1.7 does, and `stubs.retail122()` switches it to
+12.2.0's. It asserts the invariants
 DESIGN.md promises: the Warband total is the sum of the characters, each loot window is
 recorded once, the junk filter agrees across every seam, the session rules, the alert
 gates, the pricing math, how the Fishing Journal's text is read, the lure on the pole,
@@ -139,7 +141,8 @@ data files (a DB2 browser such as [wago.tools](https://wago.tools/db2) shows the
 
 1. Filter the `Spell` table's description for `Catch Rank`. Each row is one scoring
    fish's journal entry, and its ID is the spell ID.
-2. Look that ID up in `SpellName`. The entry is named after its fish.
+2. The entry is named after its fish, and the row has the name (`Name_lang`). Data
+   older than patch 12.2.0 keeps it in the `SpellName` table instead, under the same ID.
 3. Find the item with exactly that name in `ItemSparse`. Its ID is the item ID.
 4. Add any pair the table lacks, with the fish's name as the comment, and update the
    count the suite expects.

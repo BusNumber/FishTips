@@ -2977,6 +2977,128 @@ test("the_options_checkbox_applies_the_score_setting", function()
 end)
 
 -- ---------------------------------------------------------------------------
+-- Retail 12.2.0: spell text is always loaded (DESIGN.md "Fishing Journal and the
+-- Anglin' Score"). Every score test above boots 12.1.7's model, where a load is only
+-- asked for and a test says when a text arrives. These boot the other one through
+-- stubs.retail122(): a request is answered inside the request, so the reader's event
+-- handler runs before its own caller reads. They pin that the reader ends up in the same
+-- place either way.
+-- ---------------------------------------------------------------------------
+
+local IN_12_2 = { setup = function(st) st.retail122() end }
+
+-- The total's entry as 12.2.0 words it: the labelled line, then a line per fish, in
+-- plain text. What the line of a fish never caught reads is a guess.
+local function totalText122(score)
+  return "So, you think you're truly Briny?\n\nProve it!\n\n"
+    .. "|cff69ccf0Midnight Anglin' Score:|r " .. score .. " points.\n\n"
+    .. "Sin'dorei Swarmer: 100\nLynxfish: 81.2\nRoot Crab: 0\nArcane Wyrmfish: \n"
+end
+
+test("in_12_2_the_answer_comes_inside_the_request", function()
+  -- The model these tests rest on, and what the client is expected to do.
+  loadAddon(IN_12_2)
+  local order = {}
+  local f = _G.CreateFrame("Frame")
+  f:RegisterEvent("SPELL_DATA_LOAD_RESULT")
+  f:RegisterEvent("SPELL_TEXT_UPDATE")
+  f:SetScript("OnEvent", function(_, event, spellID, success)
+    order[#order + 1] = event .. " " .. spellID .. " " .. tostring(success)
+  end)
+  order[#order + 1] = "before"
+  _G.C_Spell.RequestLoadSpellData(TOTAL_SPELL)
+  order[#order + 1] = "after"
+  assertSame(order, { "before", "SPELL_DATA_LOAD_RESULT " .. TOTAL_SPELL .. " true", "after" }, "order")
+end)
+
+test("the_total_is_read_from_12_2s_text_with_its_fish_list", function()
+  local ns = loadAddon({})
+  assertEq(ns.ParseJournalTotal(totalText122("2,143.6")), 2143.6, "the labelled line's number, not a fish's")
+  assertEq(ns.ParseJournalTotal(totalText122("")), nil, "an empty total is not filled in from the list below")
+end)
+
+test("in_12_2_scores_are_there_the_first_time_they_are_asked_for", function()
+  local ns, S = loadAddon(IN_12_2)
+  local alerts = 0
+  ns.RegisterCatchAlert(function() alerts = alerts + 1 end)
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  S.spellDescriptions[TOTAL_SPELL] = totalText122("2,143.6")
+  assertSame(ns.GetScoreTotal(), { total = 2143.6, goal = 2500, max = 2800 }, "no cast, no catch, no wait")
+  assertSame(ns.GetFishScore(LYNXFISH), { score = 81.2, rank = 3, rankName = "Pike" }, "fish")
+  assertEq(#S.spellRequests, 29, "every entry once: an answer inside the request starts no second load")
+  assertSame(scoreFrame(S).events, { SPELL_TEXT_UPDATE = true, SPELL_DATA_LOAD_RESULT = true }, "score frame")
+  assertEq(alerts, 0, "first sight is never an event")
+  cast(S)
+  assertEq(#S.spellRequests, 29, "and a cast asks for nothing more")
+end)
+
+test("in_12_2_a_catch_that_raises_the_rank_marks_the_gain_and_alerts_once", function()
+  local ns, S = loadAddon(IN_12_2)
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  cast(S)
+  local log, payloads = {}, {}
+  ns.RegisterRefresh(function() log[#log + 1] = "repaint" end)
+  ns.RegisterCatchAlert(function(items)
+    log[#log + 1] = "alert"
+    payloads[#payloads + 1] = deepCopy(items)
+  end)
+  hookFish(S, LYNXFISH, "Lynxfish")
+  assertEq(table.concat(log, ","), "repaint", "the catch is on screen; there is nothing to announce yet")
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  S.fire("LOOT_CLOSED")
+  assertEq(table.concat(log, ","), "repaint,repaint,alert", "the new score is on screen before it is announced")
+  assertSame(payloads, { { silent = true, {
+    itemID = LYNXFISH, name = "Lynxfish", link = "item:" .. LYNXFISH, quality = 1,
+    rankUp = true, rank = 3, rankName = "Pike", score = 81.2,
+    line = "item:" .. LYNXFISH .. " is now |cff0070ddPike|r (81.2)",
+  } } }, "one rank-up payload")
+  assertNear(ns.GetFishScore(LYNXFISH, true).gain, 2.9, "counted once, though the handler and the caller both read")
+  S.fire("CRITERIA_UPDATE")
+  S.advance(20)
+  cast(S)
+  assertEq(#payloads, 1, "an unchanged text is not announced again")
+  assertNear(ns.GetFishScore(LYNXFISH, true).gain, 2.9, "nor counted again")
+end)
+
+test("in_12_2_a_score_that_shows_late_is_picked_up_at_the_next_cast", function()
+  -- No text arrives by event there. A journal that hasn't caught up when the loot window
+  -- closes is found by the re-reads that follow.
+  local ns, S = loadAddon(IN_12_2)
+  setFish(ns, S, LYNXFISH, "78.3", 2)
+  cast(S)
+  local alerted = {}
+  ns.RegisterCatchAlert(function(items)
+    for _, it in ipairs(items) do alerted[#alerted + 1] = it.itemID end
+  end)
+  hookFish(S, LYNXFISH)
+  S.fire("LOOT_CLOSED")
+  assertEq(ns.GetFishScore(LYNXFISH, true).gain, nil, "the journal hasn't caught up with the catch yet")
+  setFish(ns, S, LYNXFISH, "81.2", 3)
+  S.advance(20)
+  cast(S)
+  assertNear(ns.GetFishScore(LYNXFISH, true).gain, 2.9, "the next cast finds it")
+  assertSame(alerted, { LYNXFISH }, "and announces the rank-up")
+  cast(S)
+  assertSame(alerted, { LYNXFISH }, "once")
+end)
+
+test("in_12_2_an_outing_ends_where_it_does_in_12_1_7", function()
+  local function outcome(opts)
+    local ns, S, alerts = scoringOuting(opts)
+    local key = ns.CharKey()
+    return {
+      alerts = alerts(), requests = #S.spellRequests, listening = deepCopy(scoreFrame(S).events),
+      rows = ns.GetSessionItems(key), total = ns.GetScoreTotal(), fish = ns.GetFishScore(LYNXFISH, true),
+      saved = deepCopy(_G.FishTipsDB.chars[key]),
+    }
+  end
+  local was, now = outcome({}), outcome(IN_12_2)
+  assertEq(now.alerts, 1, "the rank-up, once")
+  assertNear(now.fish.gain, 2.9, "this session's gain")
+  assertSame(now, was, "everything the outing leaves behind")
+end)
+
+-- ---------------------------------------------------------------------------
 -- Retail pins: the behavior that support for a second game is built next to and must
 -- leave alone -- how a character is keyed and named, the scope list, session restore,
 -- which spells count as fishing, the price precision, the score reader's dev command.

@@ -215,7 +215,9 @@ local function describe(spellID)
 end
 
 -- Nothing announces a changed score, so every re-read first asks the client to load the
--- entry again.
+-- entry again. On 12.1.7 the answer comes later, as an event. From 12.2.0 spell text is
+-- always loaded and the answer comes inside this call: the event handler below reads
+-- the entry before the caller does, and the caller's own read then finds nothing new.
 local function request(spellID)
   C_Spell.RequestLoadSpellData(spellID)
 end
